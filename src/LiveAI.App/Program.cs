@@ -23,7 +23,8 @@ internal static class Program
             Log.Error("Unobserved task exception", e.Exception);
             e.SetObserved();
         };
-        Log.Info($"LiveAI {typeof(Program).Assembly.GetName().Version} starting");
+        Log.AppVersion = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+        Log.Info($"LiveAI {Log.AppVersion} starting");
 
         // The only head today. A macOS or Linux build adds its own PlatformServices here.
         App.PlatformFactory = OperatingSystem.IsWindows()

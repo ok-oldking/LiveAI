@@ -64,6 +64,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
     public IReadOnlyList<Choice> Sites { get; } = [new("chatgpt", "ChatGPT"), new("gemini", "Gemini")];
+    public IReadOnlyList<Choice> CloseActions { get; } =
+        [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
 
@@ -104,6 +106,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _voiceStatus = "";
     [ObservableProperty] private bool _voiceStatusOk;
 
+    [ObservableProperty] private Choice? _closeAction;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(ExportLogsCommand))] private bool _isExportingLogs;
+    [ObservableProperty] private string _logExportStatus = "";
+    [ObservableProperty] private bool _logExportFailed;
     [ObservableProperty] private PetChoice? _selectedPet;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsPetIdleTimed))] private Choice? _petIdleMode;
     [ObservableProperty] private int _petIdleSeconds;
@@ -114,6 +120,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
+        CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
         SubtitleRows = S.SubtitleRows;
         HotkeyHold = S.HotkeyHold;
         HotkeyHoldWithoutScreenshot = S.HotkeyHoldWithoutScreenshot;
@@ -189,6 +196,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnLanguageChanged(Choice? value) { if (value is not null) Save(s => s.Language = value.Value); if (!_loading && value is not null) Instance.SetLanguage(value.Value); }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
+    partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }
     partial void OnSubtitleRowsChanged(int value) => Save(s => s.SubtitleRows = value);
     partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
@@ -229,6 +237,34 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand] private void OpenSite(string providerId) => _host.Browser.OpenSite(providerId);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
+
+    /// <summary>Pack the latest day's logs into Downloads and show the archive in Explorer.</summary>
+    [RelayCommand(CanExecute = nameof(CanExportLogs))]
+    private async Task ExportLogsAsync()
+    {
+        IsExportingLogs = true;
+        LogExportFailed = false;
+        LogExportStatus = T("Packing the latest day's logs…");
+        try
+        {
+            var result = await Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version));
+            LogExportStatus = T("Exported {0} ({1:F2} MB)", Path.GetFileName(result.ArchivePath), result.SizeBytes / (1024.0 * 1024.0));
+            Log.Info($"Exported the logs to {result.ArchivePath}");
+            _host.Platform.Desktop.RevealFile(result.ArchivePath);
+        }
+        catch (Exception error)
+        {
+            LogExportFailed = true;
+            LogExportStatus = T("Could not export the logs: {0}", error.Message);
+            Log.Error("Exporting the logs failed", error);
+        }
+        finally
+        {
+            IsExportingLogs = false;
+        }
+    }
+
+    private bool CanExportLogs() => !IsExportingLogs;
     [RelayCommand] private void OpenPetsFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.DownloadedPetsDirectory);
 
     [RelayCommand]

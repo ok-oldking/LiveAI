@@ -22,6 +22,8 @@ public interface IDesktopIntegration
     bool TryGetCursorPosition(out int x, out int y);
     void OpenUrl(string url);
     void OpenFolder(string path);
+    /// <summary>Open the file's folder with the file selected.</summary>
+    void RevealFile(string path);
 
     /// <summary>Installed Chromium browsers (Chrome first, then Edge).</summary>
     IReadOnlyList<InstalledBrowser> FindBrowsers();

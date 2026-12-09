@@ -77,6 +77,9 @@ public sealed class WindowsDesktop : IDesktopIntegration
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
     }
 
+    public void RevealFile(string path) =>
+        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+
     public IReadOnlyList<InstalledBrowser> FindBrowsers()
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

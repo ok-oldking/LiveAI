@@ -140,6 +140,14 @@
                 <Separator />
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Close button'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'What the overlay’s close button does.'}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Close button'}" Grid.Column="1" Width="200" ItemsSource="{Binding CloseActions}" SelectedItem="{Binding CloseAction}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Reply lines'}" />
                     <TextBlock Classes="caption" Text="{l:Tr 'How many lines of the reply show before it scrolls.'}" />
                   </StackPanel>
@@ -386,8 +394,14 @@
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Logs'}" />
                     <TextBlock Classes="caption" Text="{Binding LogFolder}" />
                   </StackPanel>
-                  <Button Grid.Column="1" Command="{Binding OpenLogFolderCommand}" Content="{l:Tr 'Open'}" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Command="{Binding ExportLogsCommand}" Content="{l:Tr 'Export logs'}"
+                            ToolTip.Tip="{l:Tr 'Pack the latest day’s logs into your Downloads folder, to attach to a bug report'}" />
+                    <Button Command="{Binding OpenLogFolderCommand}" Content="{l:Tr 'Open'}" />
+                  </StackPanel>
                 </Grid>
+                <TextBlock Classes="caption" Classes.error="{Binding LogExportFailed}" Text="{Binding LogExportStatus}" TextWrapping="Wrap"
+                           IsVisible="{Binding LogExportStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
             </Border>
           </StackPanel>

@@ -153,7 +153,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Hide after the given delay when nothing is happening.</summary>
     public event Action<int>? AutoHideRequested;
     public event Action? SettingsRequested;
-    public event Action? HideRequested;
+    /// <summary>The close button: the app hides or quits, asking first unless told not to.</summary>
+    public event Action? CloseRequested;
     /// <summary>Return keyboard focus to the app the user was in (the game).</summary>
     public event Action? RestoreFocusRequested;
 
@@ -838,7 +839,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnAutoHideChanged(bool value) => _host.Store.Update(s => s.AutoHide = value);
 
     [RelayCommand] private void OpenSettings() => SettingsRequested?.Invoke();
-    [RelayCommand] private void Hide() => HideRequested?.Invoke();
+    [RelayCommand] private void Close() => CloseRequested?.Invoke();
     [RelayCommand] private void OpenLinkItem(ReplyLink link) => OpenLink(link);
 
     /// <summary>

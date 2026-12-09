@@ -38,6 +38,8 @@ public sealed class AppSettings
 
     public List<int> WindowGeometry { get; set; } = new();
     public bool WindowLocked { get; set; }
+    /// <summary>What the overlay's close button does: "ask", "hide" (to the tray) or "quit".</summary>
+    public string CloseAction { get; set; } = "ask";
     public int SubtitleRows { get; set; } = 4;
 
     public string PetPath { get; set; } = "";
@@ -72,6 +74,7 @@ public sealed class AppSettings
         if (PetIdleMode is not ("always" or "never" or "timed")) PetIdleMode = d.PetIdleMode;
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
         if (SubtitleRows is < 2 or > 10) SubtitleRows = d.SubtitleRows;
+        if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
         if (RecordingBackend is not ("web" or "sherpa")) RecordingBackend = d.RecordingBackend;

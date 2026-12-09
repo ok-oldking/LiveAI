@@ -37,6 +37,7 @@ public partial class App : Application
             _overlayViewModel = new OverlayViewModel(_host);
             _overlay = new OverlayWindow(_host, _overlayViewModel);
             _overlayViewModel.SettingsRequested += () => OpenSettings();
+            _overlayViewModel.CloseRequested += OnCloseRequested;
             CreateTray();
             Instance.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateTrayMenu);
 
@@ -101,6 +102,22 @@ public partial class App : Application
         menu.Items.Add(new NativeMenuItemSeparator());
         Add("Exit", Exit);
         _tray.Menu = menu;
+    }
+
+    /// <summary>The overlay's close button hides to the tray or quits, as chosen once or in Settings.</summary>
+    private async void OnCloseRequested()
+    {
+        if (_host is null || _overlay is null) return;
+        var action = _host.Settings.CloseAction;
+        if (action == "ask")
+        {
+            var choice = await new Views.CloseChoiceWindow().ShowDialog<Views.CloseChoice?>(_overlay);
+            if (choice is null) return;
+            action = choice.Action;
+            if (choice.Remember) _host.Store.Update(s => s.CloseAction = action);
+        }
+        if (action == "quit") Exit();
+        else _overlay.Hide();
     }
 
     private void ShowOverlay()

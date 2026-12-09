@@ -139,9 +139,9 @@
               </Panel>
             </ToggleButton>
             <Button Classes="icon" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="{l:Tr 'Settings'}">
-              <PathIcon Data="{StaticResource IconSliders}" />
+              <PathIcon Data="{StaticResource IconGear}" />
             </Button>
-            <Button Classes="icon" Command="{Binding HideCommand}" ToolTip.Tip="{l:Tr 'Hide to tray'}">
+            <Button Classes="icon" Command="{Binding CloseCommand}" ToolTip.Tip="{l:Tr 'Close'}">
               <PathIcon Data="{StaticResource IconClose}" />
             </Button>
           </StackPanel>

@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="using:LiveAI.App.Infrastructure"
+        x:Class="LiveAI.App.Views.CloseChoiceWindow"
+        Title="{l:Tr 'Close LiveAI'}"
+        Width="440" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen" Topmost="True" ShowInTaskbar="False"
+        Icon="/Assets/liveai.ico"
+        Background="#0A1128"
+        Foreground="{StaticResource TextBrush}">
+  <Window.Styles>
+    <Style Selector="Button.choice">
+      <Setter Property="MinWidth" Value="96" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.choice.default">
+      <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+    <Style Selector="Button.choice.default:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#7DDAF6" />
+      <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+  </Window.Styles>
+  <StackPanel Margin="24,20,24,20" Spacing="12">
+    <TextBlock FontSize="16" FontWeight="SemiBold" Text="{l:Tr 'Hide LiveAI or quit it?'}" />
+    <TextBlock Classes="caption" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"
+               Text="{l:Tr 'Hidden, LiveAI keeps running in the tray and its shortcuts still work. Quitting closes it and its browser.'}" />
+    <CheckBox x:Name="Remember" Content="{l:Tr 'Don’t ask again'}" />
+    <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource FaintTextBrush}"
+               Text="{l:Tr 'You can change this later in Settings, under General.'}" />
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,6,0,0">
+      <Button x:Name="HideButton" Classes="choice default" Content="{l:Tr 'Hide to tray'}" IsDefault="True" />
+      <Button x:Name="QuitButton" Classes="choice" Content="{l:Tr 'Quit'}" />
+      <Button x:Name="CancelButton" Classes="choice" Content="{l:Tr 'Cancel'}" IsCancel="True" />
+    </StackPanel>
+  </StackPanel>
+</Window>
