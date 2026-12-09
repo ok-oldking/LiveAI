@@ -1,4 +1,4 @@
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Platform;
 
@@ -161,6 +161,7 @@ public sealed class LocalVoice : IDisposable
             double writtenSeconds = 0;
             using var progressStop = new CancellationTokenSource();
             Task? progressLoop = null;
+            (bool Success, string Message) result = (false, "Playback stopped");
 
             async Task<List<float[]>> Synthesize(string sentence)
             {
@@ -195,6 +196,8 @@ public sealed class LocalVoice : IDisposable
                                 while (!progressStop.IsCancellationRequested)
                                 {
                                     await Task.Delay(120, CancellationToken.None);
+                                    // Never report progress after the session has stopped.
+                                    if (progressStop.IsCancellationRequested) break;
                                     int characters;
                                     lock (marks)
                                     {
@@ -221,28 +224,31 @@ public sealed class LocalVoice : IDisposable
                     }
                 }
                 if (stream is not null) await stream.DrainAsync(ct);
-                progressStop.Cancel();
-                _owner.Progress?.Invoke(_fullText, 1);
-                Finish(true, "Local voice finished");
+                result = (true, "Local voice finished");
             }
             catch (OperationCanceledException)
             {
                 stream?.Abort();
-                Finish(false, "Playback stopped");
+                result = (false, "Playback stopped");
             }
             catch (Exception error) when (error is InvalidOperationException or TimeoutException or IOException
                                               or HttpRequestException or GpuFailureException or InvalidDataException)
             {
                 Log.Error("Local voice failed", error);
                 stream?.Abort();
-                Finish(false, $"Local voice failed: {error.Message}");
+                result = (false, $"Local voice failed: {error.Message}");
             }
             finally
             {
+                // Stop the progress loop before reporting the end, so no late progress update
+                // arrives after Completed and marks the reply as still being read.
                 progressStop.Cancel();
                 if (progressLoop is not null) await progressLoop;
                 stream?.Dispose();
             }
+            if (result.Success) _owner.Progress?.Invoke(_fullText, 1);
+            Log.Info($"{result.Message} characters={_spokenCharacters}");
+            Finish(result.Success, result.Message);
         }
 
         private void Finish(bool success, string message)

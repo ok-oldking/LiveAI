@@ -255,7 +255,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
         _host.Voice.Started += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
-        _host.Voice.Progress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
+        // Only Started turns reading on: a late progress update must not revive a finished reading.
+        _host.Voice.Progress += (_, fraction) => Post(() => { if (IsReading) ReadingProgress = fraction; });
         _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
     }
 
