@@ -47,6 +47,21 @@ public sealed class WindowsDesktop : IDesktopIntegration
         return pid != 0 && Native.IsProcessElevated(pid) is null or true && pid != Environment.ProcessId;
     }
 
+    private ChildProcessJob? _childJob;
+
+    public void EndWithApp(Process process)
+    {
+        try
+        {
+            _childJob ??= new ChildProcessJob();
+            _childJob.Add(process);
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            LiveAI.Core.Diagnostics.Log.Warning($"Could not tie process {process.Id} to LiveAI's lifetime: {error.Message}");
+        }
+    }
+
     public bool TryGetCursorPosition(out int x, out int y)
     {
         var ok = Native.GetCursorPos(out var point);

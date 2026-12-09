@@ -27,6 +27,12 @@ public interface IDesktopIntegration
     IReadOnlyList<InstalledBrowser> FindBrowsers();
 
     bool StartWithSystem { get; set; }
+
+    /// <summary>
+    /// End a helper process (the audio.cpp server) together with LiveAI, also when LiveAI
+    /// crashes or is killed, so it does not keep holding GPU memory.
+    /// </summary>
+    void EndWithApp(System.Diagnostics.Process process);
 }
 
 /// <param name="Channel">The Playwright channel ("chrome" or "msedge").</param>

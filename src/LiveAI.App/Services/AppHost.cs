@@ -19,7 +19,7 @@ public sealed class AppHost : IAsyncDisposable
         Store = store;
         Localizer.Instance.SetLanguage(Settings.Language);
         Browser = new ChatBrowser(CreateBrowserOptions()) { UsesLocalVoice = _ => UsesLocalVoice };
-        SpeechServer = new AudioCppSpeechServer();
+        SpeechServer = new AudioCppSpeechServer { ServerStarted = platform.Desktop.EndWithApp };
         SpeechServer.Configure(CreateAudioSettings());
         Voice = new LocalVoice(SpeechServer, platform.Audio);
     }

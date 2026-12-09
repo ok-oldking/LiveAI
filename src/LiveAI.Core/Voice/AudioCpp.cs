@@ -229,6 +229,9 @@ public sealed record AudioCppSettings(string Installation, string ModelPath, int
 public sealed class AudioCppSpeechServer : IDisposable
 {
     private const string ModelId = "liveai";
+
+    /// <summary>Called with each server process right after it starts (the platform ends it with the app).</summary>
+    public Action<Process>? ServerStarted { get; init; }
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan AudioTimeout = TimeSpan.FromSeconds(60);
 
@@ -313,6 +316,7 @@ public sealed class AudioCppSpeechServer : IDisposable
             lock (_serverOutput) _serverOutput.Clear();
             Log.Info($"Starting audio.cpp server {server} with {model.Path}");
             _process = Process.Start(start) ?? throw new InvalidOperationException("audio.cpp server did not start");
+            ServerStarted?.Invoke(_process);
             _process.OutputDataReceived += (_, e) => RememberOutput(e.Data);
             _process.ErrorDataReceived += (_, e) => RememberOutput(e.Data);
             _process.BeginOutputReadLine();
