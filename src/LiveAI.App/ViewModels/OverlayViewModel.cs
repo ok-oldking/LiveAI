@@ -154,6 +154,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void RefreshLocalizedText()
     {
+        Status = Retranslate(Status);
+        BrowserStatus = Retranslate(BrowserStatus);
+        ReplyActivity = Retranslate(ReplyActivity);
         RefreshCaptureSources();
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));

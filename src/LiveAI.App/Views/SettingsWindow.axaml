@@ -14,19 +14,20 @@
         Foreground="{StaticResource TextBrush}">
 
   <Window.Styles>
-    <Style Selector="TabControl.nav > TabItem">
+    <Style Selector="ListBox.nav ListBoxItem">
       <Setter Property="FontSize" Value="14" />
       <Setter Property="MinHeight" Value="40" />
-      <Setter Property="Width" Value="196" />
       <Setter Property="Padding" Value="14,0" />
       <Setter Property="Margin" Value="8,1" />
       <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="TabControl.nav /template/ ItemsPresenter#PART_ItemsPresenter">
-      <Setter Property="Margin" Value="0,18,0,0" />
+    <Style Selector="ListBox.nav ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2E4CC9F0" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
     </Style>
-    <Style Selector="TabControl.nav > TabItem:selected">
-      <Setter Property="Background" Value="#264CC9F0" />
+    <Style Selector="ListBox.nav ListBoxItem:selected PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="ToggleSwitch">
       <Setter Property="Margin" Value="20,0,0,0" />
@@ -56,16 +57,52 @@
 
   <Grid>
     <Border Width="214" HorizontalAlignment="Left" Background="#060C1E" BorderBrush="#1FFFFFFF" BorderThickness="0,0,1,0" />
-    <TabControl x:Name="Nav" Classes="nav" TabStripPlacement="Left" Padding="0">
-
-      <!-- General -->
-      <TabItem>
-        <TabItem.Header>
+    <Grid ColumnDefinitions="214,*">
+      <ListBox x:Name="NavList" Classes="nav" SelectedIndex="0" Background="Transparent" Margin="0,18,0,0">
+        <ListBoxItem>
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconGlobe}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'General'}" VerticalAlignment="Center" />
           </StackPanel>
-        </TabItem.Header>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconKeyboard}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Shortcuts'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconBrowser}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Chat and browser'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconCamera}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Screenshots'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconSpeaker}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Voice'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconPaw}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Pet'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="{l:Tr 'About'}">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconInfo}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'About'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+      </ListBox>
+      <Carousel Grid.Column="1" SelectedIndex="{Binding #NavList.SelectedIndex}">
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'General'}" />
@@ -106,23 +143,13 @@
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Reply lines'}" />
                     <TextBlock Classes="caption" Text="{l:Tr 'How many lines of the reply show before it scrolls.'}" />
                   </StackPanel>
-                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Reply lines'}" Grid.Column="1" Width="130" Minimum="1" Maximum="20" Increment="1" FormatString="0"
+                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Reply lines'}" Grid.Column="1" Width="130" Minimum="2" Maximum="10" Increment="1" FormatString="0"
                                  Value="{Binding SubtitleRows}" VerticalAlignment="Center" />
                 </Grid>
               </StackPanel>
             </Border>
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-
-      <!-- Shortcuts -->
-      <TabItem>
-        <TabItem.Header>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconKeyboard}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Shortcuts'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </TabItem.Header>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Shortcuts'}" />
@@ -163,16 +190,6 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-
-      <!-- Chat and browser -->
-      <TabItem>
-        <TabItem.Header>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconBrowser}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Chat and browser'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </TabItem.Header>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat and browser'}" />
@@ -235,16 +252,6 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-
-      <!-- Screenshots -->
-      <TabItem>
-        <TabItem.Header>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconCamera}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Screenshots'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </TabItem.Header>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Screenshots'}" />
@@ -264,16 +271,6 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-
-      <!-- Voice -->
-      <TabItem>
-        <TabItem.Header>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconSpeaker}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Voice'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </TabItem.Header>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Voice'}" />
@@ -343,16 +340,6 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-
-      <!-- Pet -->
-      <TabItem>
-        <TabItem.Header>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconPaw}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Pet'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </TabItem.Header>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Pet'}" />
@@ -394,16 +381,6 @@
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Add a Codex pet (a folder with pet.json and spritesheet.webp) to the pets folder, then press Reload.'}" />
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-
-      <!-- About -->
-      <TabItem>
-        <TabItem.Header>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconInfo}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'About'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </TabItem.Header>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <StackPanel Orientation="Horizontal" Spacing="16">
@@ -434,7 +411,7 @@
             </Border>
           </StackPanel>
         </ScrollViewer>
-      </TabItem>
-    </TabControl>
+      </Carousel>
+    </Grid>
   </Grid>
 </Window>

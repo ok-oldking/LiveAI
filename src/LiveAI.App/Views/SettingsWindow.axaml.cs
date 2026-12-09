@@ -30,7 +30,7 @@ public partial class SettingsWindow : Window
         Welcome.IsVisible = firstRun;
     }
 
-    public void ShowPage(string page) => Nav.SelectedIndex = page switch
+    public void ShowPage(string page) => NavList.SelectedIndex = page switch
     {
         "shortcuts" => 1, "chat" => 2, "screenshots" => 3, "voice" => 4, "pet" => 5, "about" => 6, _ => 0,
     };

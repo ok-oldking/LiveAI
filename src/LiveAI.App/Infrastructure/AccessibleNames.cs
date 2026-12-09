@@ -17,6 +17,8 @@ public static class AccessibleNames
         foreach (var control in root.GetVisualDescendants().OfType<Control>().Prepend(root as Control))
         {
             if (control is not (Button or ToggleButton or ComboBox)) continue;
+            // Buttons that show text already have that text as their name.
+            if (control is not ComboBox && control.GetVisualDescendants().OfType<TextBlock>().Any(t => !string.IsNullOrEmpty(t.Text))) continue;
             if (ToolTip.GetTip(control) is string tip && tip.Length > 0) AutomationProperties.SetName(control, tip);
         }
     }

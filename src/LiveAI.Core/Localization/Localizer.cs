@@ -31,6 +31,19 @@ public sealed class Localizer : INotifyPropertyChanged
     public string Translate(string key) =>
         _catalog is not null && _catalog.TryGetValue(key, out var value) ? value : key;
 
+    /// <summary>
+    /// Translate text that was shown in another language, such as a status line, after the
+    /// language changed. Text with no catalog entry (e.g. with a value filled in) is kept.
+    /// </summary>
+    public static string Retranslate(string text)
+    {
+        if (text.Length == 0) return text;
+        foreach (var catalog in Catalogs.Values)
+            foreach (var (key, value) in catalog)
+                if (value == text) return T(key);
+        return T(text);
+    }
+
     /// <summary>"" follows the operating system's display language.</summary>
     public static string Resolve(string preference)
     {

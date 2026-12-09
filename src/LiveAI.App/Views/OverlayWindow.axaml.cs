@@ -103,7 +103,12 @@ public partial class OverlayWindow : Window
             // Keep the overlay out of the screenshots it sends.
             _host.Platform.Desktop.ExcludeFromCapture(handle, true);
         if (!_placed) { _placed = true; if (!KeepPosition) RestoreGeometry(); }
-        if (KeepPosition) Position = new PixelPoint(-30000, -30000);
+        if (KeepPosition)
+        {
+            // Windows places a no-activate window itself on first show; move it after that.
+            Position = new PixelPoint(-30000, -30000);
+            Dispatcher.UIThread.Post(() => Position = new PixelPoint(-30000, -30000), DispatcherPriority.Background);
+        }
         Dispatcher.UIThread.Post(() => Infrastructure.AccessibleNames.FromToolTips(this), DispatcherPriority.Background);
         _focusTimer.Start();
     }
