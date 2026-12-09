@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LiveAI.App/LiveAI.App.csproj" />
+    <Project Path="src/LiveAI.Core/LiveAI.Core.csproj" />
+    <Project Path="src/LiveAI.Platform.Windows/LiveAI.Platform.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LiveAI.Tests/LiveAI.Tests.csproj" />
+  </Folder>
+</Solution>

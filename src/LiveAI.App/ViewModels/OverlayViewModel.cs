@@ -1,0 +1,815 @@
+using System.Collections.ObjectModel;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LiveAI.App.Services;
+using LiveAI.Core.Chat;
+using LiveAI.Core.Configuration;
+using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Platform;
+using static LiveAI.Core.Localization.Localizer;
+
+namespace LiveAI.App.ViewModels;
+
+public enum DictationPhase { Idle, Starting, Listening, Finishing, Cancelling }
+
+/// <summary>
+/// The overlay's state and the voice → screenshot → send → reply flow, ported from the
+/// Python controller. Browser and voice events arrive on worker threads and are posted here.
+/// </summary>
+public sealed partial class OverlayViewModel : ObservableObject
+{
+    private const int MinVoiceSendCharacters = 2;
+    private const string NoScreenshotKey = "none";
+    private static readonly TimeSpan AddedScreenshotLifetime = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ShortHold = TimeSpan.FromMilliseconds(500);
+
+    private readonly AppHost _host;
+    private readonly DispatcherTimer _addedScreenshotTimer;
+    private readonly DispatcherTimer _elevationTimer;
+    private readonly HashSet<string> _modelAppliedForTabs = [];
+    private bool _updatingTabs;
+
+    // Dictation
+    private string? _dictationTabId;
+    private bool _dictationHeld;
+    private bool _sendOnFinish;
+    private bool _includeScreenshot;
+    private bool _dictationScreenshotAttached;
+    private DateTime _pressedAt;
+    private CancellationTokenSource? _startCancel;
+
+    // Screenshots the user added with the add-screenshot shortcut.
+    private string? _addedScreenshotTabId;
+
+    // Elevation warning
+    private DateTime? _elevatedSince;
+    private bool _elevationWarned;
+
+    public OverlayViewModel(AppHost host)
+    {
+        _host = host;
+        CaptureSources.Add(NoScreenshotSource());
+        _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
+        _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
+        _elevationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _elevationTimer.Tick += (_, _) => CheckElevatedForeground();
+        _isLocked = host.Settings.WindowLocked;
+        _autoHide = host.Settings.AutoHide;
+        WireBrowser(host.Browser);
+        WireVoice();
+        host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
+        host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
+        Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
+        host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
+        {
+            OnPropertyChanged(nameof(ReplyMaxHeight));
+            OnPropertyChanged(nameof(PetPath));
+            OnPropertyChanged(nameof(PetIdleMode));
+            OnPropertyChanged(nameof(PetIdleSeconds));
+            OnPropertyChanged(nameof(ComposerHint));
+            if (IsLocked != Settings.WindowLocked) IsLocked = Settings.WindowLocked;
+            if (AutoHide != Settings.AutoHide) AutoHide = Settings.AutoHide;
+        });
+    }
+
+    private AppSettings Settings => _host.Settings;
+
+    // ------------------------------------------------------------------
+    // Bindable state
+
+    public ObservableCollection<ChatTab> Tabs { get; } = [];
+    public ObservableCollection<CaptureSource> CaptureSources { get; } = [];
+    public ObservableCollection<ReplyLink> Links { get; } = [];
+
+    [ObservableProperty] private ChatTab? _selectedTab;
+    [ObservableProperty] private CaptureSource? _selectedCaptureSource;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private string _composerText = "";
+    [ObservableProperty] private string _status = "";
+    [ObservableProperty] private bool _statusIsError;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
+    [ObservableProperty] private string _browserStatus = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation))] private string _prompt = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasReplyText))] private string _replyText = "";
+    [ObservableProperty] private string _replyHtml = "";
+    [ObservableProperty] private string _replyActivity = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReplyPending;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReading;
+    [ObservableProperty] private double _readingProgress;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint))]
+    private DictationPhase _dictation;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
+    [ObservableProperty] private string _modelLabel = "";
+    [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
+    [ObservableProperty] private Destinations _destinations = Destinations.Empty;
+    [ObservableProperty] private bool _isLocked;
+    [ObservableProperty] private bool _autoHide;
+    [ObservableProperty] private string _petState = "idle";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ReplyMaxHeight))] private bool _isExpanded;
+
+    public double ReplyMaxHeight => IsExpanded ? 520 : Math.Max(1, Settings.SubtitleRows) * 22 + 8;
+    public string PetPath => Settings.PetPath;
+    public string PetIdleMode => Settings.PetIdleMode;
+    public int PetIdleSeconds => Settings.PetIdleSeconds;
+
+    public bool IsBusy => IsReplyPending || IsReading;
+    public bool ShowStop => (IsReplyPending || IsReading) && !IsDictating;
+    public bool IsListening => Dictation == DictationPhase.Listening;
+    public bool IsDictating => Dictation != DictationPhase.Idle;
+    public bool HasAttachments => AttachedCount > 0;
+    public string AttachmentLabel => AttachedCount == 1 ? T("1 screenshot") : T("{0} screenshots", AttachedCount);
+    public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0;
+    public bool HasReplyText => ReplyText.Length > 0;
+    public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
+
+    public string ComposerHint => Dictation switch
+    {
+        DictationPhase.Starting => T("Starting the microphone…"),
+        DictationPhase.Listening => T("Listening… release to send"),
+        DictationPhase.Finishing => T("Transcribing…"),
+        DictationPhase.Cancelling => T("Cancelling…"),
+        _ => T("Ask anything · hold {0} to talk", Settings.HotkeyHold),
+    };
+
+    /// <summary>Show the overlay (auto-hide mode); the view decides how.</summary>
+    public event Action? RevealRequested;
+    /// <summary>Hide after the given delay when nothing is happening.</summary>
+    public event Action<int>? AutoHideRequested;
+    public event Action? SettingsRequested;
+    public event Action? HideRequested;
+    /// <summary>Return keyboard focus to the app the user was in (the game).</summary>
+    public event Action? RestoreFocusRequested;
+
+    public void Start()
+    {
+        RefreshCaptureSources();
+        _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
+        _host.Platform.Hotkeys.Start();
+        _host.Browser.Start();
+        _elevationTimer.Start();
+        if (_host.UsesLocalVoice) _host.Voice.Preload();
+        SetStatus(T("Connecting to the browser…"));
+    }
+
+    private void RefreshLocalizedText()
+    {
+        RefreshCaptureSources();
+        OnPropertyChanged(nameof(ComposerHint));
+        OnPropertyChanged(nameof(ConnectionLabel));
+        OnPropertyChanged(nameof(AttachmentLabel));
+    }
+
+    private static CaptureSource NoScreenshotSource() => new(NoScreenshotKey, CaptureKind.Display, T("No screenshot"), 0);
+
+    private void SetStatus(string message, bool error = false)
+    {
+        Status = message;
+        StatusIsError = error;
+        UpdatePet();
+    }
+
+    private void ShowError(string message, int hideAfterMs = 5_000)
+    {
+        RevealRequested?.Invoke();
+        SetStatus(T(message), error: true);
+        AutoHideRequested?.Invoke(hideAfterMs);
+    }
+
+    public bool CanAutoHide => !IsBusy && !IsDictating && !StatusIsError;
+
+    private void UpdatePet()
+    {
+        PetState = StatusIsError ? "failed"
+            : Dictation is DictationPhase.Listening or DictationPhase.Starting ? "waiting"
+            : IsReading ? "review"
+            : IsReplyPending || Dictation == DictationPhase.Finishing ? "running"
+            : "idle";
+    }
+
+    partial void OnIsReplyPendingChanged(bool value) => UpdatePet();
+    partial void OnIsReadingChanged(bool value) => UpdatePet();
+    partial void OnDictationChanged(DictationPhase value) => UpdatePet();
+
+    // ------------------------------------------------------------------
+    // Browser events
+
+    private void WireBrowser(ChatBrowser browser)
+    {
+        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        browser.StatusChanged += message => Post(() =>
+        {
+            BrowserStatus = T(message);
+            if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
+        });
+        browser.ConnectionChanged += connected => Post(() => IsConnected = connected);
+        browser.TabsChanged += tabs => Post(() => UpdateTabs(tabs));
+        browser.SendFinished += (success, _, message) => Post(() => OnSendFinished(success, message));
+        browser.ResponseChanged += (activity, text) => Post(() =>
+        {
+            ReplyActivity = T(activity);
+            if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
+        });
+        browser.ResponseHtmlChanged += (html, links) => Post(() =>
+        {
+            ReplyHtml = html;
+            if (!links.SequenceEqual(Links))
+            {
+                Links.Clear();
+                foreach (var link in links) Links.Add(link);
+            }
+        });
+        browser.ResponseFinished += (success, message) => Post(() => OnResponseFinished(success, message));
+        browser.LocalVoiceUpdated += (text, final) => _host.Voice.Update(text, final);
+        browser.LocalVoiceAnnouncement += message => _host.Voice.Announce(T(message));
+        browser.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
+        browser.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
+        browser.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
+        browser.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
+        browser.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
+        browser.ClearFinished += (success, message) => Post(() =>
+        {
+            if (!success) ShowError(message);
+            else ClearConversation();
+        });
+        browser.DestinationsChanged += (tabId, destinations) => Post(() =>
+        {
+            if (tabId == SelectedTab?.Id) Destinations = destinations;
+        });
+        browser.DestinationOpened += (success, message) => Post(() =>
+        {
+            if (!success) ShowError(message);
+            else if (SelectedTab is { } tab) _host.Browser.RequestModelOptions(tab.Id);
+        });
+        browser.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
+        browser.ModelSelected += (success, message) => Post(() =>
+        {
+            if (!success) ShowError(message);
+        });
+    }
+
+    private void WireVoice()
+    {
+        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        _host.Voice.Started += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
+        _host.Voice.Progress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
+        _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
+    }
+
+    private void UpdateTabs(IReadOnlyList<ChatTab> tabs)
+    {
+        _updatingTabs = true;
+        try
+        {
+            var selectedId = SelectedTab?.Id;
+            Tabs.Clear();
+            foreach (var tab in tabs) Tabs.Add(tab);
+            SelectedTab = Tabs.FirstOrDefault(t => t.Id == selectedId)
+                ?? Tabs.FirstOrDefault(t => Settings.ChatWindow.Length > 0 && t.Url.StartsWith(Settings.ChatWindow, StringComparison.Ordinal))
+                ?? Tabs.FirstOrDefault(t => t.ProviderId == Settings.DefaultProvider)
+                ?? Tabs.FirstOrDefault();
+        }
+        finally { _updatingTabs = false; }
+        if (SelectedTab?.Id != _lastSelectedTabId) OnTabSelected(SelectedTab);
+    }
+
+    private string? _lastSelectedTabId;
+
+    partial void OnSelectedTabChanged(ChatTab? value)
+    {
+        if (!_updatingTabs) OnTabSelected(value);
+    }
+
+    private void OnTabSelected(ChatTab? tab)
+    {
+        _lastSelectedTabId = tab?.Id;
+        _host.Browser.SelectTab(tab?.Id);
+        ModelState = ModelPickerState.Empty;
+        ModelLabel = "";
+        Destinations = Destinations.Empty;
+        if (tab is null) return;
+        _host.Store.Update(s => s.ChatWindow = tab.Url);
+        _host.Browser.RequestModelOptions(tab.Id);
+        _host.Browser.RequestDestinations(tab.Id);
+    }
+
+    private void OnModelStateChanged(string tabId, ModelPickerState state)
+    {
+        if (tabId != SelectedTab?.Id) return;
+        ModelState = state;
+        var selected = state.Selected;
+        ModelLabel = selected is null ? ""
+            : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
+            : selected.Label;
+        // Re-apply the model the user picked last time for this site, once per tab.
+        if (SelectedTab is { } tab && _modelAppliedForTabs.Add(tab.Id)
+            && Settings.ChatModels.TryGetValue(tab.ProviderId, out var saved) && saved.ModelId.Length > 0
+            && state.Models.Any(m => m.Id == saved.ModelId)
+            && (saved.ModelId != state.SelectedModelId || (saved.ThinkingId.Length > 0 && saved.ThinkingId != state.SelectedThinkingId)))
+        {
+            Log.Info($"Restoring model {saved.ModelId}/{saved.ThinkingId} for {tab.ProviderId}");
+            _host.Browser.RequestSelectModel(tab.Id, saved.ModelId, saved.ThinkingId);
+        }
+    }
+
+    public void SelectModel(string modelId, string thinkingId)
+    {
+        if (SelectedTab is not { } tab) return;
+        _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
+        _host.Browser.RequestSelectModel(tab.Id, modelId, thinkingId);
+    }
+
+    public void RefreshModelOptions()
+    {
+        if (SelectedTab is { } tab) _host.Browser.RequestModelOptions(tab.Id);
+    }
+
+    public void RefreshDestinations()
+    {
+        if (SelectedTab is { } tab) _host.Browser.RequestDestinations(tab.Id);
+    }
+
+    public void OpenDestination(Destination destination)
+    {
+        if (SelectedTab is not { } tab) return;
+        _host.Store.Update(s => { s.ChatDestination = destination.Url; s.ChatDestinationTitle = destination.Title; });
+        SetStatus(T("Opening {0}…", destination.Title));
+        _host.Browser.RequestOpenDestination(tab.Id, destination.Url);
+    }
+
+    [RelayCommand]
+    private void NewChat()
+    {
+        if (SelectedTab is { } tab) _host.Browser.RequestClear(tab.Id);
+    }
+
+    public void OpenSite(string providerId) => _host.Browser.OpenSite(providerId);
+
+    [RelayCommand]
+    private void ShowBrowser() => _host.Browser.ShowBrowser();
+
+    private void ClearConversation()
+    {
+        Prompt = "";
+        ReplyText = "";
+        ReplyHtml = "";
+        ReplyActivity = "";
+        Links.Clear();
+        SetStatus(T("Started a new chat"));
+    }
+
+    // ------------------------------------------------------------------
+    // Screenshot sources
+
+    public void RefreshCaptureSources()
+    {
+        var current = SelectedCaptureSource?.Key ?? Settings.CaptureSource;
+        IReadOnlyList<CaptureSource> sources;
+        try { sources = _host.Platform.Capture.ListSources(OwnWindows()); }
+        catch (Exception error)
+        {
+            Log.Error("Could not list screenshot sources", error);
+            sources = [];
+        }
+        CaptureSources.Clear();
+        CaptureSources.Add(NoScreenshotSource());
+        foreach (var source in sources) CaptureSources.Add(Localized(source));
+        _restoringSource = true;
+        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current)
+            ?? (current == NoScreenshotKey ? CaptureSources[0] : CaptureSources.Skip(1).FirstOrDefault() ?? CaptureSources[0]);
+        _restoringSource = false;
+    }
+
+    private bool _restoringSource;
+
+    private static CaptureSource Localized(CaptureSource source) => source switch
+    {
+        { Kind: CaptureKind.Display, Title: "Whole screen" } => source with { Title = T("Whole screen") },
+        { Kind: CaptureKind.Display } when source.Title.StartsWith("Screen ", StringComparison.Ordinal) =>
+            source with { Title = T("Screen {0}", source.Title["Screen ".Length..]) },
+        _ => source,
+    };
+
+    partial void OnSelectedCaptureSourceChanged(CaptureSource? value)
+    {
+        if (value is not null && !_restoringSource) _host.Store.Update(s => s.CaptureSource = value.Key);
+    }
+
+    /// <summary>Native handles of LiveAI's own windows, set by the views.</summary>
+    public Func<IReadOnlySet<nint>> OwnWindows { get; set; } = () => new HashSet<nint>();
+
+    private CaptureSource? ScreenshotSource =>
+        SelectedCaptureSource is { Key: not NoScreenshotKey } source ? source : null;
+
+    private bool SelectedSiteAccepts(Capability capability) =>
+        SelectedTab is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider)
+        && provider.Capabilities.HasFlag(capability);
+
+    private async Task<byte[]?> CaptureAsync(CaptureSource source)
+    {
+        var cursor = Settings.CaptureCursor;
+        return await Task.Run(() => _host.Platform.Capture.CaptureWebp(source, cursor));
+    }
+
+    // ------------------------------------------------------------------
+    // Hotkeys
+
+    private void OnHotkeyPressed(HotkeyAction action)
+    {
+        switch (action)
+        {
+            case HotkeyAction.HoldWithScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: true); break;
+            case HotkeyAction.HoldWithoutScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: false); break;
+            case HotkeyAction.AddScreenshot: _ = AddScreenshotAsync(); break;
+        }
+    }
+
+    private void OnHotkeyReleased(HotkeyAction action)
+    {
+        if (action is HotkeyAction.HoldWithScreenshot or HotkeyAction.HoldWithoutScreenshot) FinishDictation();
+    }
+
+    private void CheckElevatedForeground()
+    {
+        if (!_host.Platform.Desktop.ForegroundIsElevatedAndWeAreNot()) { _elevatedSince = null; return; }
+        _elevatedSince ??= DateTime.UtcNow;
+        if (_elevationWarned || DateTime.UtcNow - _elevatedSince < TimeSpan.FromSeconds(15)) return;
+        _elevationWarned = true;
+        ShowError("The app in front runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too.", 10_000);
+    }
+
+    // ------------------------------------------------------------------
+    // Dictation (hold to talk)
+
+    /// <summary>The microphone button: click to start, click again to send.</summary>
+    [RelayCommand]
+    private void ToggleDictation()
+    {
+        if (Dictation == DictationPhase.Idle)
+        {
+            // A click has no hold, so the short-press cancel does not apply.
+            _ = StartDictationAsync(sendOnFinish: false, includeScreenshot: false, initialHeld: TimeSpan.FromSeconds(1));
+            _dictationHeld = false;
+            _clickDictation = true;
+        }
+        else
+        {
+            _clickDictation = false;
+            FinishDictation();
+        }
+    }
+
+    private bool _clickDictation;
+
+    private async Task StartDictationAsync(bool sendOnFinish, bool includeScreenshot, TimeSpan initialHeld = default)
+    {
+        StopPlayback(announce: false);
+        _sendOnFinish = sendOnFinish;
+        _includeScreenshot = includeScreenshot;
+        _dictationHeld = true;
+        _clickDictation = false;
+        _pressedAt = DateTime.UtcNow - initialHeld;
+        if (Dictation != DictationPhase.Idle) return;
+        RevealRequested?.Invoke();
+        if (SelectedTab is not { } tab)
+        {
+            _dictationHeld = false;
+            ShowError("Select a chat window first");
+            return;
+        }
+        if (!SelectedSiteAccepts(Capability.Dictation))
+        {
+            _dictationHeld = false;
+            ShowError("This chat site has no voice input");
+            return;
+        }
+
+        _dictationTabId = tab.Id;
+        _startCancel = null;
+        _dictationScreenshotAttached = false;
+        Dictation = DictationPhase.Starting;
+        SetStatus(T("Waiting for the browser to start listening…"));
+
+        byte[]? screenshot = null;
+        // Screenshots added with the shortcut are sent instead of a new one.
+        if (includeScreenshot && !HasAddedScreenshots(tab.Id) && ScreenshotSource is { } source
+            && SelectedSiteAccepts(Capability.ImageUpload))
+        {
+            try { screenshot = await CaptureAsync(source); }
+            catch (Exception error)
+            {
+                Log.Error("Unable to capture the screenshot for dictation", error);
+                SetStatus(T("Could not capture screenshot: {0}", error.Message), error: true);
+            }
+        }
+        if (Dictation != DictationPhase.Starting || _dictationTabId != tab.Id) return;
+        if (!_dictationHeld && !_clickDictation)
+        {
+            // Released while the screenshot was being taken.
+            Dictation = DictationPhase.Idle;
+            _dictationTabId = null;
+            SetStatus(T("Dictation cancelled"));
+            return;
+        }
+        _dictationScreenshotAttached = screenshot is not null;
+        if (screenshot is not null) ForgetAddedScreenshots(clearInBrowser: false);
+        _startCancel = _host.Browser.RequestStartDictation(tab.Id, screenshot);
+    }
+
+    private void FinishDictation()
+    {
+        _dictationHeld = false;
+        if (_dictationTabId is not { } tabId || Dictation == DictationPhase.Idle) return;
+        if (Dictation == DictationPhase.Starting)
+        {
+            if (_clickDictation) return;
+            // Without a token the screenshot is still being taken; StartDictationAsync
+            // sees the release and resets itself.
+            if (_startCancel is not { } cancel) return;
+            Dictation = DictationPhase.Cancelling;
+            cancel.Cancel();
+            return;
+        }
+        if (Dictation != DictationPhase.Listening) return;
+        if (DateTime.UtcNow - _pressedAt < ShortHold)
+        {
+            CancelDictation(tabId, T("Dictation was too short; cancelling…"));
+            return;
+        }
+        Dictation = DictationPhase.Finishing;
+        SetStatus(T("Finishing dictation…"));
+        _host.Browser.RequestFinishDictation(tabId);
+    }
+
+    private void CancelDictation(string tabId, string message)
+    {
+        Dictation = DictationPhase.Cancelling;
+        SetStatus(message);
+        _host.Browser.RequestCancelDictation(tabId);
+    }
+
+    private void OnDictationStarted(bool success, string message)
+    {
+        if (success)
+        {
+            if (Dictation == DictationPhase.Cancelling && _dictationTabId is { } cancelledTab)
+            {
+                // Listening began just before the release cancelled it.
+                _host.Browser.RequestCancelDictation(cancelledTab);
+                return;
+            }
+            if (Dictation != DictationPhase.Starting || _dictationTabId is not { } tabId) return;
+            Dictation = DictationPhase.Listening;
+            _startCancel = null;
+            if (!_dictationHeld && !_clickDictation)
+            {
+                CancelDictation(tabId, T("Dictation was too short; cancelling…"));
+                return;
+            }
+            SetStatus(T(message));
+            return;
+        }
+        ResetDictation();
+        ShowError(message);
+    }
+
+    private void OnDictationFinished(bool success, string text, string message)
+    {
+        var wasCancelled = Dictation == DictationPhase.Cancelling;
+        var restart = _dictationHeld;
+        var heldFor = DateTime.UtcNow - _pressedAt;
+        var screenshotAttached = _dictationScreenshotAttached;
+        ResetDictation();
+        if (!success)
+        {
+            _dictationHeld = false;
+            ShowError(message);
+            return;
+        }
+
+        var recognized = text.Trim();
+        var effectiveLength = recognized.Count(char.IsLetterOrDigit);
+        var tooShort = !wasCancelled && recognized.Length > 0 && effectiveLength < MinVoiceSendCharacters;
+        if (wasCancelled) SetStatus(T(message));
+        else if (tooShort) SetStatus(T("Voice input must contain at least 2 characters to send"));
+        else
+        {
+            ComposerText = recognized;
+            SetStatus(recognized.Length > 0 ? T(message) : T("Nothing was heard"));
+        }
+
+        if (_sendOnFinish && !wasCancelled && !restart && effectiveLength >= MinVoiceSendCharacters)
+            _ = SendAsync(recognized, fromDictation: true, screenshotAttached);
+        else if (!restart) AutoHideRequested?.Invoke(6_000);
+
+        if (restart) _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
+    }
+
+    private void ResetDictation()
+    {
+        Dictation = DictationPhase.Idle;
+        _dictationTabId = null;
+        _startCancel = null;
+        _dictationScreenshotAttached = false;
+    }
+
+    // ------------------------------------------------------------------
+    // Added screenshots
+
+    [RelayCommand]
+    private Task AddScreenshot() => AddScreenshotAsync();
+
+    private async Task AddScreenshotAsync()
+    {
+        RevealRequested?.Invoke();
+        if (SelectedTab is not { } tab) { ShowError("Select a chat window first"); return; }
+        if (!SelectedSiteAccepts(Capability.ImageUpload)) { ShowError("This chat site does not accept screenshots"); return; }
+        var source = ScreenshotSource ?? CaptureSources.Skip(1).FirstOrDefault();
+        if (source is null) { ShowError("Select a screenshot source first"); return; }
+        byte[] screenshot;
+        try { screenshot = (await CaptureAsync(source))!; }
+        catch (Exception error)
+        {
+            Log.Error("Unable to capture screenshot to add", error);
+            ShowError(T("Could not capture screenshot: {0}", error.Message));
+            return;
+        }
+        if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; }
+        AttachedCount++;
+        _addedScreenshotTimer.Stop();
+        _addedScreenshotTimer.Start();
+        Log.Info($"Adding screenshot source={source.Key} tab={tab.Id} count={AttachedCount}");
+        _host.Browser.RequestAddScreenshot(tab.Id, screenshot);
+        SetStatus(T("Screenshot added ({0} attached)", AttachedCount));
+        AutoHideRequested?.Invoke(4_000);
+    }
+
+    private bool HasAddedScreenshots(string tabId) => AttachedCount > 0 && _addedScreenshotTabId == tabId;
+
+    private void ExpireAddedScreenshots()
+    {
+        if (IsDictating) return; // Check again on the next tick.
+        _addedScreenshotTimer.Stop();
+        if (_addedScreenshotTabId is null || AttachedCount == 0) return;
+        Log.Info($"Clearing {AttachedCount} expired added screenshots");
+        ForgetAddedScreenshots(clearInBrowser: true);
+        SetStatus(T("Added screenshots expired"));
+    }
+
+    [RelayCommand]
+    private void ClearAttachments() => ForgetAddedScreenshots(clearInBrowser: true);
+
+    private void ForgetAddedScreenshots(bool clearInBrowser)
+    {
+        if (clearInBrowser && _addedScreenshotTabId is { } tabId) _host.Browser.RequestClearAttachments(tabId);
+        _addedScreenshotTabId = null;
+        AttachedCount = 0;
+        _addedScreenshotTimer.Stop();
+    }
+
+    // ------------------------------------------------------------------
+    // Sending and replies
+
+    [RelayCommand(CanExecute = nameof(CanSend))]
+    private async Task Send()
+    {
+        await SendAsync(ComposerText, fromDictation: false, screenshotAttached: false);
+        RestoreFocusRequested?.Invoke();
+    }
+
+    private bool CanSend() => ComposerText.Trim().Length > 0;
+
+    private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached)
+    {
+        text = text.Trim();
+        if (SelectedTab is not { } tab) { ShowError("Select a chat window first"); return; }
+        if (text.Length == 0) return;
+
+        byte[]? screenshot = null;
+        var withAdded = HasAddedScreenshots(tab.Id);
+        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : true;
+        if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedSiteAccepts(Capability.ImageUpload)
+            && (!fromDictation || _includeScreenshot))
+        {
+            SetStatus(T("Capturing screenshot…"));
+            try { screenshot = await CaptureAsync(source); }
+            catch (Exception error)
+            {
+                Log.Error("Unable to capture screenshot", error);
+                ShowError(T("Could not capture screenshot: {0}", error.Message));
+                return;
+            }
+        }
+
+        Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
+        Prompt = text;
+        ReplyText = "";
+        ReplyHtml = "";
+        ReplyActivity = T("Sending…");
+        Links.Clear();
+        ComposerText = "";
+        IsReplyPending = true;
+        SetStatus(T("Sending…"));
+        _host.Voice.Reset();
+        var preserve = screenshot is null;
+        ForgetAddedScreenshots(clearInBrowser: false);
+        _host.Browser.RequestSend(tab.Id, text, screenshot, preserve);
+    }
+
+    private void OnSendFinished(bool success, string message)
+    {
+        if (success)
+        {
+            SetStatus(T("Waiting for the reply…"));
+            return;
+        }
+        IsReplyPending = false;
+        ReplyActivity = "";
+        if (_host.UsesLocalVoice) _host.Voice.Announce(T(message));
+        ShowError(message, 8_000);
+    }
+
+    private void OnResponseFinished(bool success, string message)
+    {
+        IsReplyPending = false;
+        ReplyActivity = "";
+        if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
+        SetStatus(success ? "" : T("Reply stopped"));
+        if (!IsReading) AutoHideRequested?.Invoke(8_000);
+    }
+
+    private void OnReadingFinished(bool success, string message)
+    {
+        IsReading = false;
+        ReadingProgress = success ? 1 : ReadingProgress;
+        if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)
+            SetStatus(T(message), error: true);
+        if (!IsReplyPending) AutoHideRequested?.Invoke(6_000);
+    }
+
+    /// <summary>Stop the reply being written and any voice reading it.</summary>
+    [RelayCommand]
+    private void Stop()
+    {
+        Log.Info("Stop requested for the current reply");
+        _host.Browser.RequestStopReply();
+        StopPlayback(announce: true);
+        IsReplyPending = false;
+        ReplyActivity = "";
+    }
+
+    private void StopPlayback(bool announce)
+    {
+        var wasReading = IsReading;
+        _host.Voice.Stop();
+        if (wasReading)
+        {
+            _host.Browser.RequestStopReading();
+            IsReading = false;
+        }
+        if (announce) SetStatus(T("Reply stopped"));
+    }
+
+    // ------------------------------------------------------------------
+    // Window chrome
+
+    partial void OnIsLockedChanged(bool value) => _host.Store.Update(s => s.WindowLocked = value);
+    partial void OnAutoHideChanged(bool value) => _host.Store.Update(s => s.AutoHide = value);
+
+    [RelayCommand] private void OpenSettings() => SettingsRequested?.Invoke();
+    [RelayCommand] private void Hide() => HideRequested?.Invoke();
+    [RelayCommand] private void ToggleExpanded() => IsExpanded = !IsExpanded;
+    [RelayCommand] private void OpenLinkItem(ReplyLink link) => OpenLink(link);
+
+    /// <summary>
+    /// Fill the overlay with a sample conversation and touch nothing else (no browser, no
+    /// shortcuts). Started with --demo, for working on the UI.
+    /// </summary>
+    public void LoadDemo()
+    {
+        RefreshCaptureSources();
+        IsConnected = true;
+        BrowserStatus = "Demo";
+        _updatingTabs = true;
+        Tabs.Add(new ChatTab("demo-1", "Boss strategy · ChatGPT", "https://chatgpt.com/c/demo", "chatgpt"));
+        Tabs.Add(new ChatTab("demo-2", "Gemini", "https://gemini.google.com/app", "gemini"));
+        SelectedTab = Tabs[0];
+        _updatingTabs = false;
+        ModelLabel = "GPT-5 · Thinking";
+        Prompt = "How do I beat this boss? It keeps one-shotting me in the second phase.";
+        ReplyHtml = "<p>In phase two the boss telegraphs its <strong>one-shot slam</strong> by raising both arms for about a second.</p>"
+            + "<ol><li><strong>Dodge late</strong>: roll <em>toward</em> the boss just as the arms come down.</li>"
+            + "<li>Punish with two light attacks, then back off before the shockwave.</li>"
+            + "<li>Keep the <code>Frost Resin</code> buff active; the slam deals fire damage.</li></ol>"
+            + "<blockquote><p>Tip: the slam always follows the spinning sweep, so start watching for it then.</p></blockquote>"
+            + "<pre data-language=\"text\"><code>Phase 2 loop: sweep → slam → 3s opening</code></pre>";
+        Links.Add(new ReplyLink("Boss guide", "https://example.com/guide"));
+        Links.Add(new ReplyLink("Frost Resin", "https://example.com/frost-resin"));
+        AttachedCount = 1;
+        IsReading = true;
+        ReadingProgress = 0.42;
+        SetStatus(T("Reply complete"));
+    }
+
+    public void OpenLink(ReplyLink link) => _host.Platform.Desktop.OpenUrl(link.Url);
+}

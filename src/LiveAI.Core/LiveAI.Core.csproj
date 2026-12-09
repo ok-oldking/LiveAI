@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Platform-neutral: no Windows APIs here, so a macOS/Linux head can reuse it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>LiveAI.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Scripts\*.js" LogicalName="LiveAI.Scripts.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LiveAI.Tests" />
+  </ItemGroup>
+</Project>

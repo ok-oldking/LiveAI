@@ -1,0 +1,99 @@
+using System.Diagnostics;
+using System.Security.Principal;
+using LiveAI.Core.Platform;
+using Microsoft.Win32;
+
+namespace LiveAI.Platform.Windows;
+
+public sealed class WindowsDesktop : IDesktopIntegration
+{
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValue = "LiveAI";
+    private nint _rememberedWindow;
+
+    public static PlatformServices CreateServices() => new(
+        new WindowsHotkeyService(), new WindowsScreenCapture(), new WindowsAudioOutput(), new WindowsDesktop());
+
+    public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)
+    {
+        var window = Native.GetForegroundWindow();
+        if (window != 0 && !ownWindows.Contains(window)) _rememberedWindow = window;
+    }
+
+    public void RestoreForegroundWindow()
+    {
+        if (_rememberedWindow != 0 && Native.IsWindow(_rememberedWindow)) Native.SetForegroundWindow(_rememberedWindow);
+    }
+
+    public void SetNoActivate(nint window, bool enabled)
+    {
+        var style = (long)Native.GetWindowLongPtr(window, Native.GWL_EXSTYLE);
+        style = enabled ? style | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW : style & ~Native.WS_EX_NOACTIVATE;
+        Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, (nint)style);
+    }
+
+    public void ExcludeFromCapture(nint window, bool enabled) =>
+        Native.SetWindowDisplayAffinity(window, enabled ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
+
+    public bool IsElevated { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+
+    public bool ForegroundIsElevatedAndWeAreNot()
+    {
+        if (IsElevated) return false;
+        var window = Native.GetForegroundWindow();
+        if (window == 0) return false;
+        Native.GetWindowThreadProcessId(window, out var pid);
+        // A process we cannot even query is almost always elevated.
+        return pid != 0 && Native.IsProcessElevated(pid) is null or true && pid != Environment.ProcessId;
+    }
+
+    public bool TryGetCursorPosition(out int x, out int y)
+    {
+        var ok = Native.GetCursorPos(out var point);
+        (x, y) = (point.X, point.Y);
+        return ok;
+    }
+
+    public void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+
+    public void OpenFolder(string path)
+    {
+        Directory.CreateDirectory(path);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+    }
+
+    public IReadOnlyList<InstalledBrowser> FindBrowsers()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var programFiles = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            local,
+        };
+        var browsers = new List<InstalledBrowser>();
+        void Add(string name, string channel, string relative, string userData)
+        {
+            var executable = programFiles.Select(root => Path.Combine(root, relative)).FirstOrDefault(File.Exists);
+            if (executable is not null) browsers.Add(new InstalledBrowser(name, channel, executable, Path.Combine(local, userData)));
+        }
+        Add("Google Chrome", "chrome", @"Google\Chrome\Application\chrome.exe", @"Google\Chrome\User Data");
+        Add("Microsoft Edge", "msedge", @"Microsoft\Edge\Application\msedge.exe", @"Microsoft\Edge\User Data");
+        return browsers;
+    }
+
+    public bool StartWithSystem
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(RunValue) is string;
+        }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) key.SetValue(RunValue, $"\"{Environment.ProcessPath}\" --minimized");
+            else key.DeleteValue(RunValue, throwOnMissingValue: false);
+        }
+    }
+}

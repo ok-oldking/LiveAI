@@ -1,0 +1,293 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LiveAI.App.ViewModels"
+        xmlns:c="using:LiveAI.App.Controls"
+        xmlns:l="using:LiveAI.App.Infrastructure"
+        xmlns:chat="using:LiveAI.Core.Chat"
+        xmlns:platform="using:LiveAI.Core.Platform"
+        x:Class="LiveAI.App.Views.OverlayWindow"
+        x:DataType="vm:OverlayViewModel"
+        Title="LiveAI"
+        Width="700" MinWidth="520" MaxWidth="1400"
+        SizeToContent="Height"
+        WindowDecorations="None"
+        Background="Transparent"
+        TransparencyLevelHint="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        CanResize="False"
+        FontSize="14"
+        Foreground="{StaticResource TextBrush}">
+
+  <Window.Styles>
+    <Style Selector="Border#Panel">
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+          <GradientStop Offset="0" Color="#F2111C42" />
+          <GradientStop Offset="1" Color="#F2070E26" />
+        </LinearGradientBrush>
+      </Setter>
+      <Setter Property="BorderBrush" Value="#405A78B4" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="BoxShadow" Value="0 10 30 0 #99000000" />
+    </Style>
+    <Style Selector="Grid#Header">
+      <Setter Property="Transitions">
+        <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.18" /></Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Ellipse.connection">
+      <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="Ellipse.connection.connected">
+      <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
+    </Style>
+    <Style Selector="TextBlock.status">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="TextBlock.status.error">
+      <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="Border#Composer">
+      <Setter Property="Background" Value="{StaticResource FieldBrush}" />
+      <Setter Property="BorderBrush" Value="#335A78B4" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="22" />
+      <Setter Property="Transitions">
+        <Transitions><BrushTransition Property="BorderBrush" Duration="0:0:0.2" /></Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border#Composer.listening">
+      <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="Border#Composer:focus-within">
+      <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
+    </Style>
+    <Style Selector="TextBox#Input">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="MinHeight" Value="40" />
+      <Setter Property="Padding" Value="4,10" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBox#Input:focus /template/ Border#PART_BorderElement, TextBox#Input:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button#Mic.listening">
+      <Setter Property="Background" Value="{StaticResource DangerBrush}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.pulse">
+      <Style.Animations>
+        <Animation Duration="0:0:1.2" IterationCount="INFINITE">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+          <KeyFrame Cue="50%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+    <Style Selector="Border.keycap">
+      <Setter Property="Background" Value="#26FFFFFF" />
+      <Setter Property="BorderBrush" Value="#40FFFFFF" />
+      <Setter Property="BorderThickness" Value="1,1,1,2" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="6,1" />
+      <Setter Property="Margin" Value="3,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="Auto,*" Margin="0,4,14,16">
+    <!-- The pet sits outside the panel, at its lower left. Drag it to move the overlay. -->
+    <c:PetSprite x:Name="Pet" Grid.Column="0" Width="92" Height="100" VerticalAlignment="Bottom" Margin="0,0,-14,-6"
+                 ZIndex="1" Cursor="Hand"
+                 PetPath="{Binding PetPath}" State="{Binding PetState}"
+                 IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
+
+    <Border x:Name="Panel" Grid.Column="1" Margin="0,8,0,0">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12">
+
+        <!-- Header: what is being talked to, and the window controls. Fades out when the mouse leaves. -->
+        <Grid x:Name="Header" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Background="Transparent" Height="36">
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,4,0"
+                     ToolTip.Tip="{Binding BrowserStatus}" />
+            <ComboBox x:Name="TabPicker" Classes="chip" MaxWidth="220" MinWidth="120"
+                      ItemsSource="{Binding Tabs}" SelectedItem="{Binding SelectedTab}"
+                      PlaceholderText="{l:Tr 'No chat open'}" ToolTip.Tip="{l:Tr 'Chat window'}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="chat:ChatTab">
+                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock Text="{Binding ModelLabel, TargetNullValue=''}" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                <PathIcon Data="{StaticResource IconChevronDown}" Width="10" Height="10" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="ChatsButton" Classes="chip" ToolTip.Tip="{l:Tr 'Projects and recent chats'}" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <PathIcon Data="{StaticResource IconChat}" Width="12" Height="12" />
+            </Button>
+          </StackPanel>
+
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <ToggleButton Classes="icon" IsChecked="{Binding AutoHide}" ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">
+              <PathIcon Data="{StaticResource IconEyeOff}" />
+            </ToggleButton>
+            <ToggleButton Classes="icon" IsChecked="{Binding IsLocked}" ToolTip.Tip="{l:Tr 'Lock position'}">
+              <Panel>
+                <PathIcon Data="{StaticResource IconLock}" IsVisible="{Binding IsLocked}" />
+                <PathIcon Data="{StaticResource IconUnlock}" IsVisible="{Binding !IsLocked}" />
+              </Panel>
+            </ToggleButton>
+            <Button Classes="icon" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="{l:Tr 'Settings'}">
+              <PathIcon Data="{StaticResource IconSliders}" />
+            </Button>
+            <Button Classes="icon" Command="{Binding HideCommand}" ToolTip.Tip="{l:Tr 'Hide to tray'}">
+              <PathIcon Data="{StaticResource IconClose}" />
+            </Button>
+          </StackPanel>
+        </Grid>
+
+        <!-- The conversation: the last question and its reply. -->
+        <Panel Grid.Row="1" Margin="4,6,4,0">
+          <StackPanel Spacing="8" IsVisible="{Binding !HasConversation}" Margin="2,4,2,6">
+            <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}" />
+            <WrapPanel Orientation="Horizontal">
+              <TextBlock Classes="caption" Text="{l:Tr 'Hold'}" VerticalAlignment="Center" />
+              <Border Classes="keycap"><TextBlock x:Name="HoldKey" FontSize="11" /></Border>
+              <TextBlock Classes="caption" Text="{l:Tr 'and speak to send your words with a screenshot.'}" VerticalAlignment="Center" />
+            </WrapPanel>
+            <WrapPanel Orientation="Horizontal">
+              <Border Classes="keycap"><TextBlock x:Name="PlainKey" FontSize="11" /></Border>
+              <TextBlock Classes="caption" Text="{l:Tr 'talks without a screenshot;'}" VerticalAlignment="Center" />
+              <Border Classes="keycap"><TextBlock x:Name="AddKey" FontSize="11" /></Border>
+              <TextBlock Classes="caption" Text="{l:Tr 'adds one for later.'}" VerticalAlignment="Center" />
+            </WrapPanel>
+          </StackPanel>
+
+          <Grid RowDefinitions="Auto,*" IsVisible="{Binding HasConversation}">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+              <TextBlock Text="{Binding Prompt}" Foreground="{StaticResource MutedTextBrush}" FontSize="13"
+                         TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Classes="icon" Width="24" Height="24" Command="{Binding ToggleExpandedCommand}"
+                      ToolTip.Tip="{l:Tr 'Expand or collapse the reply'}" VerticalAlignment="Top">
+                <Panel>
+                  <PathIcon Data="{StaticResource IconExpand}" Width="12" Height="12" IsVisible="{Binding !IsExpanded}" />
+                  <PathIcon Data="{StaticResource IconCollapse}" Width="12" Height="12" IsVisible="{Binding IsExpanded}" />
+                </Panel>
+              </Button>
+            </Grid>
+            <Panel Grid.Row="1">
+              <ScrollViewer x:Name="ReplyScroller" MaxHeight="{Binding ReplyMaxHeight}"
+                            HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="8" Margin="0,0,10,0">
+                  <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsReplyPending}">
+                    <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ReplyActivity}" Classes="caption" />
+                  </StackPanel>
+                  <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
+                  <ItemsControl ItemsSource="{Binding Links}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="chat:ReplyLink">
+                        <Button Classes="chip" Margin="0,0,6,6" ToolTip.Tip="{Binding Url}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).OpenLinkItemCommand}"
+                                CommandParameter="{Binding}">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <PathIcon Data="{StaticResource IconOpen}" Width="11" Height="11" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock Text="{Binding Label}" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Button>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
+            </Panel>
+          </Grid>
+        </Panel>
+
+        <!-- Reading progress and status. -->
+        <StackPanel Grid.Row="2" Spacing="4" Margin="6,6,6,6">
+          <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1" Value="{Binding ReadingProgress}"
+                       IsVisible="{Binding IsReading}" Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF" />
+          <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" FontSize="12"
+                     TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
+                     IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </StackPanel>
+
+        <!-- Composer -->
+        <Border x:Name="Composer" Grid.Row="3" Classes.listening="{Binding IsListening}" Padding="6,2,4,2">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+            <Button Grid.Column="0" Classes="chip" Margin="2,0,4,0" Background="#334CC9F0"
+                    IsVisible="{Binding HasAttachments}" Command="{Binding ClearAttachmentsCommand}"
+                    ToolTip.Tip="{l:Tr 'Remove the added screenshots'}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource IconCamera}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock Text="{Binding AttachmentLabel}" />
+                <PathIcon Data="{StaticResource IconClose}" Width="9" Height="9" />
+              </StackPanel>
+            </Button>
+            <Panel Grid.Column="1">
+              <TextBox x:Name="Input" Text="{Binding ComposerText}" PlaceholderText="{Binding ComposerHint}"
+                       IsVisible="{Binding !IsDictating}" />
+              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="6,0"
+                          IsVisible="{Binding IsDictating}">
+                <Border Classes="pulse" Width="10" Height="10" CornerRadius="5" Background="{StaticResource DangerBrush}" />
+                <TextBlock Text="{Binding ComposerHint}" Foreground="{StaticResource MutedTextBrush}" />
+              </StackPanel>
+            </Panel>
+            <Button Grid.Column="2" Classes="icon" Width="34" Height="34" CornerRadius="17"
+                    Command="{Binding AddScreenshotCommand}" ToolTip.Tip="{l:Tr 'Add a screenshot of the selected source'}">
+              <PathIcon Data="{StaticResource IconCamera}" />
+            </Button>
+            <ComboBox x:Name="SourcePicker" Grid.Column="3" Classes="chip" Margin="2,0,6,0" MaxWidth="170" MinWidth="0"
+                      ItemsSource="{Binding CaptureSources}" SelectedItem="{Binding SelectedCaptureSource}"
+                      ToolTip.Tip="{l:Tr 'What to take screenshots of'}" VerticalAlignment="Center">
+              <ComboBox.SelectionBoxItemTemplate>
+                <DataTemplate x:DataType="platform:CaptureSource">
+                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+              </ComboBox.SelectionBoxItemTemplate>
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="platform:CaptureSource">
+                  <StackPanel Spacing="0">
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                    <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource FaintTextBrush}"
+                               IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <Button x:Name="Mic" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
+                      Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
+                <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
+              </Button>
+              <Button Classes="primary" Command="{Binding SendCommand}" IsVisible="{Binding !ShowStop}"
+                      ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
+                <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
+              </Button>
+              <Button Classes="primary danger" Command="{Binding StopCommand}" IsVisible="{Binding ShowStop}"
+                      ToolTip.Tip="{l:Tr 'Stop the reply'}">
+                <PathIcon Data="{StaticResource IconStop}" Width="14" Height="14" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+    <!-- Drag the right edge to change the width. -->
+    <Border x:Name="ResizeGrip" Grid.Column="1" Width="8" HorizontalAlignment="Right" Margin="0,30,-4,20"
+            Background="Transparent" Cursor="SizeWestEast" />
+  </Grid>
+</Window>

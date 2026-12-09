@@ -1,0 +1,440 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LiveAI.App.ViewModels"
+        xmlns:c="using:LiveAI.App.Controls"
+        xmlns:l="using:LiveAI.App.Infrastructure"
+        xmlns:voice="using:LiveAI.Core.Voice"
+        x:Class="LiveAI.App.Views.SettingsWindow"
+        x:DataType="vm:SettingsViewModel"
+        Title="{l:Tr 'LiveAI settings'}"
+        Width="920" Height="660" MinWidth="760" MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Icon="/Assets/liveai.ico"
+        Background="#0A1128"
+        Foreground="{StaticResource TextBrush}">
+
+  <Window.Styles>
+    <Style Selector="TabControl.nav > TabItem">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="MinHeight" Value="40" />
+      <Setter Property="Width" Value="196" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="Margin" Value="8,1" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="TabControl.nav /template/ ItemsPresenter#PART_ItemsPresenter">
+      <Setter Property="Margin" Value="0,18,0,0" />
+    </Style>
+    <Style Selector="TabControl.nav > TabItem:selected">
+      <Setter Property="Background" Value="#264CC9F0" />
+    </Style>
+    <Style Selector="ToggleSwitch">
+      <Setter Property="Margin" Value="20,0,0,0" />
+      <Setter Property="MinWidth" Value="0" />
+    </Style>
+    <Style Selector="ScrollViewer.page">
+      <Setter Property="Padding" Value="28,24,28,28" />
+    </Style>
+    <Style Selector="StackPanel.page">
+      <Setter Property="Spacing" Value="14" />
+      <Setter Property="MaxWidth" Value="720" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Grid.row">
+      <Setter Property="Margin" Value="0,6" />
+    </Style>
+    <Style Selector="c|HotkeyBox.recording">
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="ListBox.pets ListBoxItem">
+      <Setter Property="Padding" Value="6" />
+      <Setter Property="Margin" Value="4" />
+      <Setter Property="CornerRadius" Value="10" />
+    </Style>
+  </Window.Styles>
+
+  <Grid>
+    <Border Width="214" HorizontalAlignment="Left" Background="#060C1E" BorderBrush="#1FFFFFFF" BorderThickness="0,0,1,0" />
+    <TabControl x:Name="Nav" Classes="nav" TabStripPlacement="Left" Padding="0">
+
+      <!-- General -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconGlobe}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'General'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'General'}" />
+            <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
+                <TextBlock TextWrapping="Wrap" Text="{l:Tr 'LiveAI talks to ChatGPT or Gemini in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question.'}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Language'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'The language of LiveAI itself. Replies follow what you ask in.'}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Language'}" Grid.Column="1" Width="200" ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Start with Windows'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'Start LiveAI in the tray when you sign in.'}" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Start with Windows'}" Grid.Column="1" IsChecked="{Binding StartWithWindows}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Hide when idle'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'The overlay disappears after a reply and comes back when you use a shortcut.'}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Hide when idle'}" Grid.Column="1" IsChecked="{Binding AutoHide}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Reply lines'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'How many lines of the reply show before it scrolls.'}" />
+                  </StackPanel>
+                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Reply lines'}" Grid.Column="1" Width="130" Minimum="1" Maximum="20" Increment="1" FormatString="0"
+                                 Value="{Binding SubtitleRows}" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Shortcuts -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconKeyboard}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Shortcuts'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Shortcuts'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="{l:Tr 'Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Alt, works well because games rarely use it.'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="4">
+                <Grid Classes="row" ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Talk with a screenshot'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Hold, speak, release: your words are sent with a screenshot.'}" />
+                  </StackPanel>
+                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Talk with a screenshot'}" x:Name="HoldBox" Grid.Column="1" KeyName="{Binding HotkeyHold}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid Classes="row" ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Talk without a screenshot'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Hold, speak, release: only your words are sent.'}" />
+                  </StackPanel>
+                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Talk without a screenshot'}" x:Name="PlainBox" Grid.Column="1" KeyName="{Binding HotkeyHoldWithoutScreenshot}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid Classes="row" ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Add a screenshot'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Tap to attach a screenshot to your next message. Added screenshots expire after a minute.'}" />
+                  </StackPanel>
+                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Add a screenshot'}" x:Name="AddBox" Grid.Column="1" KeyName="{Binding HotkeyAddScreenshot}" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" IsVisible="{Binding !IsElevated}" Background="#1FF0A04B" BorderBrush="#66F0A04B">
+              <StackPanel Spacing="4">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Games that run as administrator'}" />
+                <TextBlock TextWrapping="Wrap" Text="{l:Tr 'Windows hides keys pressed in apps that run as administrator. If shortcuts do nothing in a game, start LiveAI as administrator too.'}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Chat and browser -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconBrowser}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Chat and browser'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat and browser'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Chat site'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'Opened when no chat is open yet.'}" />
+                  </StackPanel>
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Chat site'}" Grid.Column="1" Width="200" ItemsSource="{Binding Sites}" SelectedItem="{Binding DefaultSite}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Signing in'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Open the browser, sign in once, and LiveAI remembers it.'}" />
+                <WrapPanel>
+                  <Button Command="{Binding ShowBrowserCommand}" Margin="0,0,8,8">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <PathIcon Data="{StaticResource IconBrowser}" Width="14" Height="14" />
+                      <TextBlock Text="{l:Tr 'Show the browser'}" />
+                    </StackPanel>
+                  </Button>
+                  <Button Command="{Binding OpenSiteCommand}" CommandParameter="chatgpt" Content="{l:Tr 'Open ChatGPT'}" Margin="0,0,8,8" />
+                  <Button Command="{Binding OpenSiteCommand}" CommandParameter="gemini" Content="{l:Tr 'Open Gemini'}" Margin="0,0,8,8" />
+                  <Button Command="{Binding ReconnectCommand}" Margin="0,0,8,8">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <PathIcon Data="{StaticResource IconRefresh}" Width="14" Height="14" />
+                      <TextBlock Text="{l:Tr 'Reconnect'}" />
+                    </StackPanel>
+                  </Button>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Which browser'}" />
+                <RadioButton GroupName="browser" IsChecked="{Binding UseOwnBrowser}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'A separate browser window for LiveAI (recommended)'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Uses Chrome or Edge with its own profile, so your normal browsing is untouched.'}" />
+                  </StackPanel>
+                </RadioButton>
+                <CheckBox Margin="28,0,0,0" IsVisible="{Binding UseOwnBrowser}" IsChecked="{Binding BrowserHeadless}"
+                          Content="{l:Tr 'Run it hidden once you are signed in'}" />
+                <RadioButton GroupName="browser" IsChecked="{Binding UseExistingBrowser}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'My own Chrome or Edge'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Connects to the browser you already use. Turn on remote debugging there first.'}" />
+                  </StackPanel>
+                </RadioButton>
+                <StackPanel Margin="28,0,0,0" Spacing="8" IsVisible="{Binding UseExistingBrowser}">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <TextBlock Classes="label" Text="{l:Tr 'Profile'}" Margin="0,0,12,0" />
+                    <ComboBox AutomationProperties.Name="{l:Tr 'Profile'}" Grid.Column="1" MinWidth="260" ItemsSource="{Binding BrowserProfiles}" SelectedItem="{Binding BrowserProfile}" />
+                  </Grid>
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'In Chrome or Edge, open chrome://inspect/#remote-debugging (or edge://inspect) and allow remote debugging, then press Reconnect.'}" />
+                </StackPanel>
+                <TextBlock Classes="caption" Text="{Binding BrowsersFound}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Screenshots -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconCamera}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Screenshots'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Screenshots'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Include the mouse pointer'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Point at something and ask what it is.'}" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Include the mouse pointer'}" Grid.Column="1" IsChecked="{Binding CaptureCursor}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Choose what to capture with the screen picker next to the message box: a whole screen, one window, or no screenshot. LiveAI hides itself from its own screenshots. Images are sent losslessly, scaled to at most 1920 pixels.'}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Voice -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconSpeaker}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Voice'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Voice'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Listening'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your voice is transcribed by the chat site, so it understands every language the site does. Allow the microphone in the browser the first time.'}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Reading replies aloud'}" />
+                <RadioButton GroupName="voice" IsChecked="{Binding UseWebVoice}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'The chat site reads replies (Read aloud)'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'Nothing to install. Starts once the reply is complete.'}" />
+                  </StackPanel>
+                </RadioButton>
+                <RadioButton GroupName="voice" IsChecked="{Binding UseLocalVoice}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'A local voice with audio.cpp'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
+                  </StackPanel>
+                </RadioButton>
+                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="28,6,0,0"
+                      IsVisible="{Binding UseLocalVoice}">
+                  <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'audio.cpp folder'}" />
+                  <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+                    <TextBox Text="{Binding AudioCppFolder}" />
+                    <Button x:Name="BrowseAudioCpp" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+                  </Grid>
+                  <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Voice model'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Voice model'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="voice:AudioCppModel">
+                        <TextBlock Text="{Binding Label}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Graphics card'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Graphics card'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding Gpus}" SelectedItem="{Binding Gpu}" />
+                  <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Voice sample'}" />
+                  <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+                    <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
+                    <Button x:Name="BrowseReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+                  </Grid>
+                  <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'Sample text'}" />
+                  <TextBox Grid.Row="4" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
+                           PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
+                  <TextBlock Grid.Row="5" Classes="label" Text="{l:Tr 'Seed'}" />
+                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Seed'}" Grid.Row="5" Grid.Column="1" Margin="0,4" Width="180" HorizontalAlignment="Left"
+                                 Minimum="-1" Maximum="2147483647" FormatString="0" Value="{Binding Seed}" />
+                  <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+                    <Button Command="{Binding TestVoiceCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <PathIcon Data="{StaticResource IconSpeaker}" Width="14" Height="14" />
+                        <TextBlock Text="{l:Tr 'Test the voice'}" />
+                      </StackPanel>
+                    </Button>
+                    <TextBlock Text="{Binding VoiceStatus}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360"
+                               Foreground="{StaticResource MutedTextBrush}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Pet -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconPaw}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Pet'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Pet'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your pet shows what LiveAI is doing: listening, thinking, reading or stuck.'}" />
+            <ListBox Classes="pets" ItemsSource="{Binding Pets}" SelectedItem="{Binding SelectedPet}" Background="Transparent">
+              <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+              </ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:PetChoice">
+                  <StackPanel Width="104" Spacing="4">
+                    <Image Source="{Binding Preview}" Width="88" Height="96" />
+                    <TextBlock Text="{Binding Name}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'When nothing is happening'}" VerticalAlignment="Center" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'When nothing is happening'}" Grid.Column="1" Width="280" ItemsSource="{Binding PetIdleModes}" SelectedItem="{Binding PetIdleMode}" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsPetIdleTimed}">
+                  <TextBlock Classes="label" Text="{l:Tr 'Rest after (seconds)'}" />
+                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Rest after (seconds)'}" Grid.Column="1" Width="140" Minimum="1" Maximum="3600" FormatString="0" Value="{Binding PetIdleSeconds}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Command="{Binding OpenPetsFolderCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <PathIcon Data="{StaticResource IconFolder}" Width="14" Height="14" />
+                  <TextBlock Text="{l:Tr 'Open the pets folder'}" />
+                </StackPanel>
+              </Button>
+              <Button Command="{Binding ReloadPetsCommand}" Content="{l:Tr 'Reload'}" />
+            </StackPanel>
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Add a Codex pet (a folder with pet.json and spritesheet.webp) to the pets folder, then press Reload.'}" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- About -->
+      <TabItem>
+        <TabItem.Header>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconInfo}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'About'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </TabItem.Header>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <StackPanel Orientation="Horizontal" Spacing="16">
+              <Image Source="/Assets/liveai.png" Width="64" Height="64" />
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Classes="pageTitle" Text="LiveAI" />
+                <TextBlock Classes="caption" Text="{Binding VersionLabel}" />
+              </StackPanel>
+            </StackPanel>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Settings folder'}" />
+                    <TextBlock Classes="caption" Text="{Binding ConfigFolder}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Command="{Binding OpenConfigFolderCommand}" Content="{l:Tr 'Open'}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Logs'}" />
+                    <TextBlock Classes="caption" Text="{Binding LogFolder}" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Command="{Binding OpenLogFolderCommand}" Content="{l:Tr 'Open'}" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </Grid>
+</Window>

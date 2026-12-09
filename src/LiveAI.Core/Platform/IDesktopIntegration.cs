@@ -1,0 +1,33 @@
+namespace LiveAI.Core.Platform;
+
+/// <summary>Small OS services that have no cross-platform API in .NET.</summary>
+public interface IDesktopIntegration
+{
+    /// <summary>Remember the app in front so focus can go back to it (e.g. after a click on the overlay).</summary>
+    void RememberForegroundWindow(IReadOnlySet<nint> ownWindows);
+    void RestoreForegroundWindow();
+
+    /// <summary>Keep a window from taking focus when clicked, so the game keeps keyboard input.</summary>
+    void SetNoActivate(nint window, bool enabled);
+
+    /// <summary>Exclude a window from screenshots and screen sharing.</summary>
+    void ExcludeFromCapture(nint window, bool enabled);
+
+    /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
+    bool IsElevated { get; }
+    /// <summary>The foreground window belongs to an elevated process we cannot see keys from.</summary>
+    bool ForegroundIsElevatedAndWeAreNot();
+
+    /// <summary>The mouse position in screen pixels, for the pet's gaze.</summary>
+    bool TryGetCursorPosition(out int x, out int y);
+    void OpenUrl(string url);
+    void OpenFolder(string path);
+
+    /// <summary>Installed Chromium browsers (Chrome first, then Edge).</summary>
+    IReadOnlyList<InstalledBrowser> FindBrowsers();
+
+    bool StartWithSystem { get; set; }
+}
+
+/// <param name="Channel">The Playwright channel ("chrome" or "msedge").</param>
+public sealed record InstalledBrowser(string Name, string Channel, string Executable, string UserDataDirectory);
