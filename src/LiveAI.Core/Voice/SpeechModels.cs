@@ -1,0 +1,325 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using LiveAI.Core.Diagnostics;
+
+namespace LiveAI.Core.Voice;
+
+public enum SpeechModelKind { SenseVoice, ZipformerCtc, NemoCtc, NemoTransducer }
+
+public sealed record SpeechModelFile(string Name, long Size, string Sha256);
+
+/// <summary>
+/// A sherpa-onnx speech recognition model LiveAI can download. Files are checked against
+/// their SHA-256, so a mirror can only ever deliver the same files as the original.
+/// </summary>
+public sealed record SpeechModel(
+    string Key,
+    string Label,
+    string Languages,
+    SpeechModelKind Kind,
+    string HuggingFaceRepo,
+    string? ModelScopeRepo,
+    IReadOnlyList<SpeechModelFile> Files)
+{
+    public long Size => Files.Sum(f => f.Size);
+    public string SizeLabel => $"{Size / 1024d / 1024:F0} MB";
+    public string ModelFile(string name) => Files.First(f => f.Name.EndsWith(name, StringComparison.Ordinal)).Name;
+}
+
+/// <summary>Where models are downloaded from.</summary>
+public sealed record SpeechModelSource(string Key, string Label)
+{
+    public const string HuggingFace = "huggingface";
+    public const string HuggingFaceMirror = "hf-mirror";
+    public const string ModelScope = "modelscope";
+
+    public static IReadOnlyList<SpeechModelSource> All { get; } =
+    [
+        new(HuggingFace, "Hugging Face"),
+        new(HuggingFaceMirror, "Hugging Face mirror (hf-mirror.com)"),
+        new(ModelScope, "ModelScope (魔搭)"),
+    ];
+
+    /// <summary>ModelScope for Simplified Chinese, where it is usually much faster; Hugging Face otherwise.</summary>
+    public static string Default(string uiLanguage) => uiLanguage == "zh" ? ModelScope : HuggingFace;
+
+    /// <summary>The chosen source first, then the others, for a model; null where a source does not have it.</summary>
+    public static IEnumerable<string> Order(string preferred)
+    {
+        yield return preferred;
+        foreach (var source in preferred == ModelScope
+                     ? new[] { HuggingFaceMirror, HuggingFace }
+                     : new[] { HuggingFace, HuggingFaceMirror, ModelScope })
+            if (source != preferred) yield return source;
+    }
+
+    public static string? Url(string source, SpeechModel model, string file) => source switch
+    {
+        HuggingFace => $"https://huggingface.co/{model.HuggingFaceRepo}/resolve/main/{file}",
+        HuggingFaceMirror => $"https://hf-mirror.com/{model.HuggingFaceRepo}/resolve/main/{file}",
+        ModelScope when model.ModelScopeRepo is { } repo => $"https://modelscope.cn/models/{repo}/resolve/master/{file}",
+        _ => null,
+    };
+}
+
+/// <summary>The best sherpa-onnx models for dictation, by language.</summary>
+public static class SpeechModels
+{
+    public const string SenseVoice = "zh_sense_voice_small_int8";
+    public const string ZipformerChinese = "zh_zipformer_ctc_int8_2025_07_03";
+    public const string ParakeetLarge = "en_parakeet_tdt_0_6b_v2_int8";
+    public const string ParakeetSmall = "en_parakeet_tdt_ctc_110m";
+    public const string ConformerSmall = "en_nemo_conformer_ctc_small_int8";
+
+    public static IReadOnlyList<SpeechModel> All { get; } =
+    [
+        new(SenseVoice, "SenseVoice Small", "Chinese + English", SpeechModelKind.SenseVoice,
+            "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+            "Mr7Cat/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+            [
+                new("model.int8.onnx", 237_115_547, "12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d"),
+                new("tokens.txt", 315_894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+            ]),
+        new(ZipformerChinese, "Zipformer CTC", "Chinese (most accurate)", SpeechModelKind.ZipformerCtc,
+            "csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03",
+            "csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03",
+            [
+                new("model.int8.onnx", 367_074_356, "e291b9c468b651e2697caa09bc684326c3addc6a019e78eb537cfd1a8248ca07"),
+                new("tokens.txt", 13_366, "6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd"),
+            ]),
+        new(ParakeetLarge, "Parakeet TDT 0.6B v2", "English (most accurate)", SpeechModelKind.NemoTransducer,
+            "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", null,
+            [
+                new("encoder.int8.onnx", 652_282_309, "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b"),
+                new("decoder.int8.onnx", 7_257_753, "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41"),
+                new("joiner.int8.onnx", 1_739_080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428"),
+                new("tokens.txt", 9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
+            ]),
+        new(ParakeetSmall, "Parakeet TDT-CTC 110M", "English (fast)", SpeechModelKind.NemoCtc,
+            "csukuangfj/sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000",
+            "mariolux/sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000",
+            [
+                new("model.onnx", 458_161_021, "936806cf3dd0db5aba53f8c7410bb5632d7a8ad6b2c51009f5e4fc0890ec76bf"),
+                new("tokens.txt", 9_953, "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10"),
+            ]),
+        new(ConformerSmall, "NeMo Conformer CTC Small", "English (smallest)", SpeechModelKind.NemoCtc,
+            "csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small", null,
+            [
+                new("model.int8.onnx", 46_419_854, "66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2"),
+                new("tokens.txt", 11_611, "1adce7866285e6a4aac6208b120d5b8e4302b7cae5f2ae541c343097773fd988"),
+            ]),
+    ];
+
+    /// <summary>Where models are installed; settable so tests can use their own folder.</summary>
+    public static string Root { get; set; } = AppPaths.SpeechModelsDirectory;
+
+    public static SpeechModel Get(string key) => All.FirstOrDefault(m => m.Key == key) ?? All[0];
+
+    /// <summary>The catalog key for a saved choice, including the Python app's older keys.</summary>
+    public static string Migrate(string key) =>
+        All.Any(m => m.Key == key) ? key
+        : key == "en_parakeet_tdt_ctc_110m_int8" ? ParakeetSmall
+        : key.StartsWith("en_", StringComparison.Ordinal) ? ParakeetLarge
+        : SenseVoice;
+
+    public static string Directory(SpeechModel model) => Path.Combine(Root, model.Key);
+
+    /// <summary>Every file is present at its expected size (hashes are checked when downloading).</summary>
+    public static bool IsInstalled(SpeechModel model) =>
+        model.Files.All(f => new FileInfo(Path.Combine(Directory(model), f.Name)) is { Exists: true } info && info.Length == f.Size);
+
+    public static void Delete(SpeechModel model)
+    {
+        if (System.IO.Directory.Exists(Directory(model))) System.IO.Directory.Delete(Directory(model), recursive: true);
+    }
+}
+
+/// <summary>Progress of a model download: bytes so far of the total, and which source is in use.</summary>
+public sealed record SpeechDownloadProgress(long Downloaded, long Total, string Source)
+{
+    public double Fraction => Total > 0 ? Math.Clamp(Downloaded / (double)Total, 0, 1) : 0;
+}
+
+/// <summary>
+/// Downloads a model's files into a staging folder, resuming partial files, checking each
+/// file's SHA-256, and moving the finished model into place. A source that fails is
+/// followed by the next one.
+/// </summary>
+public static class SpeechModelInstaller
+{
+    private static readonly HttpClient Http = CreateClient();
+
+    private static HttpClient CreateClient()
+    {
+        var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = true, ConnectTimeout = TimeSpan.FromSeconds(20) })
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("LiveAI-model-downloader/1.0");
+        return client;
+    }
+
+    public static async Task InstallAsync(SpeechModel model, string preferredSource,
+        IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel)
+    {
+        var target = SpeechModels.Directory(model);
+        var staging = Path.Combine(SpeechModels.Root, $".{model.Key}.download");
+        System.IO.Directory.CreateDirectory(staging);
+        var started = Stopwatch.StartNew();
+        long done = 0;
+        foreach (var file in model.Files)
+        {
+            var path = Path.Combine(staging, file.Name);
+            if (!(File.Exists(path) && new FileInfo(path).Length == file.Size && await HashAsync(path, cancel) == file.Sha256)
+                && !await CopyFromPythonAppAsync(model, file, path, cancel))
+                await DownloadFileAsync(model, file, path, preferredSource, done, progress, cancel);
+            done += file.Size;
+            progress?.Report(new SpeechDownloadProgress(done, model.Size, preferredSource));
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(staging, "manifest.json"), JsonSerializer.Serialize(new
+        {
+            model = model.Key,
+            files = model.Files.ToDictionary(f => f.Name, f => f.Sha256),
+        }), cancel);
+        SpeechModels.Delete(model);
+        System.IO.Directory.Move(staging, target);
+        Log.Info($"Installed speech model {model.Key} in {started.Elapsed.TotalSeconds:F0} s");
+    }
+
+    private static async Task DownloadFileAsync(SpeechModel model, SpeechModelFile file, string path, string preferredSource,
+        long before, IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel)
+    {
+        Exception? last = null;
+        foreach (var source in SpeechModelSource.Order(preferredSource))
+        {
+            if (SpeechModelSource.Url(source, model, file.Name) is not { } url) continue;
+            try
+            {
+                Log.Info($"Downloading {file.Name} of {model.Key} from {source}");
+                await DownloadAsync(url, path, file.Size, size => progress?.Report(new SpeechDownloadProgress(before + size, model.Size, source)), cancel);
+                if (await HashAsync(path, cancel) == file.Sha256) return;
+                File.Delete(path);
+                last = new InvalidDataException($"{file.Name} from {source} failed its SHA-256 check");
+                Log.Warning(last.Message);
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                          || (error is TaskCanceledException && !cancel.IsCancellationRequested))
+            {
+                last = error;
+                Log.Warning($"Could not download {file.Name} from {source}: {error.Message}");
+            }
+        }
+        throw new InvalidOperationException($"Could not download {file.Name}: {last?.Message}", last);
+    }
+
+    /// <summary>Download to <paramref name="path"/>, continuing a partial file when the server allows it.</summary>
+    private static async Task DownloadAsync(string url, string path, long size, Action<long> progress, CancellationToken cancel)
+    {
+        var existing = File.Exists(path) ? new FileInfo(path).Length : 0;
+        if (existing >= size) { File.Delete(path); existing = 0; }
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (existing > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
+        response.EnsureSuccessStatusCode();
+        var resume = existing > 0 && response.StatusCode == System.Net.HttpStatusCode.PartialContent;
+        if (!resume) existing = 0;
+
+        await using var input = await response.Content.ReadAsStreamAsync(cancel);
+        await using var output = new FileStream(path, resume ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true);
+        var buffer = new byte[1 << 16];
+        var written = existing;
+        var lastReport = Stopwatch.StartNew();
+        int read;
+        while ((read = await input.ReadAsync(buffer, cancel)) > 0)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, read), cancel);
+            written += read;
+            if (written > size) throw new InvalidDataException("The download is larger than expected");
+            if (lastReport.ElapsedMilliseconds >= 200) { progress(written); lastReport.Restart(); }
+        }
+        progress(written);
+        if (written != size) throw new IOException($"The download ended early ({written} of {size} bytes)");
+    }
+
+    /// <summary>The Python app may already have the same file; copy it when its hash matches.</summary>
+    private static async Task<bool> CopyFromPythonAppAsync(SpeechModel model, SpeechModelFile file, string path, CancellationToken cancel)
+    {
+        try
+        {
+            if (!System.IO.Directory.Exists(AppPaths.LegacySpeechModelsDirectory)) return false;
+            foreach (var folder in System.IO.Directory.EnumerateDirectories(AppPaths.LegacySpeechModelsDirectory))
+            {
+                var candidate = Path.Combine(folder, file.Name);
+                if (!File.Exists(candidate) || new FileInfo(candidate).Length != file.Size) continue;
+                if (await HashAsync(candidate, cancel) != file.Sha256) continue;
+                File.Copy(candidate, path, overwrite: true);
+                Log.Info($"Copied {file.Name} of {model.Key} from the Python app's models");
+                return true;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"Could not reuse the Python app's model files: {error.Message}");
+        }
+        return false;
+    }
+
+    private static async Task<string> HashAsync(string path, CancellationToken cancel)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
+        return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel));
+    }
+}
+
+/// <summary>One model download at a time, with its state for the settings page. <see cref="Changed"/> fires on worker threads.</summary>
+public sealed class SpeechModelDownload
+{
+    private CancellationTokenSource? _cancel;
+
+    public event Action? Changed;
+
+    public string? ModelKey { get; private set; }
+    public SpeechDownloadProgress? Progress { get; private set; }
+    public bool IsRunning => _cancel is not null;
+    /// <summary>The last download's outcome for <see cref="ModelKey"/>: empty while running or after success.</summary>
+    public string Error { get; private set; } = "";
+
+    public void Start(SpeechModel model, string source, Action? installed = null)
+    {
+        if (IsRunning) return;
+        var cancel = new CancellationTokenSource();
+        _cancel = cancel;
+        ModelKey = model.Key;
+        Progress = new SpeechDownloadProgress(0, model.Size, source);
+        Error = "";
+        Changed?.Invoke();
+        var progress = new Progress<SpeechDownloadProgress>(p => { Progress = p; Changed?.Invoke(); });
+        Task.Run(async () =>
+        {
+            try
+            {
+                await SpeechModelInstaller.InstallAsync(model, source, progress, cancel.Token);
+                installed?.Invoke();
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                Error = "Download cancelled";
+            }
+            catch (Exception error)
+            {
+                Log.Error($"Could not download speech model {model.Key}", error);
+                Error = error.Message;
+            }
+            finally
+            {
+                _cancel = null;
+                cancel.Dispose();
+                Changed?.Invoke();
+            }
+        });
+    }
+
+    public void Cancel() => _cancel?.Cancel();
+}

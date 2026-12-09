@@ -11,6 +11,10 @@ public static class AppPaths
     public static string LogDirectory => Path.Combine(ConfigDirectory, "logs");
     public static string BrowserProfileDirectory => Path.Combine(ConfigDirectory, "Browser Profile");
     public static string DownloadedPetsDirectory => Path.Combine(ConfigDirectory, "pets");
+    public static string SpeechModelsDirectory => Path.Combine(ConfigDirectory, "models", "stt");
+
+    /// <summary>Speech models the Python app downloaded; matching files are copied instead of downloaded again.</summary>
+    public static string LegacySpeechModelsDirectory => Path.Combine(DefaultConfigDirectory("Live GPT"), "models", "sherpa-onnx", "stt");
 
     /// <summary>The Python app's settings, imported once on first start.</summary>
     public static string LegacyConfigFile => Path.Combine(DefaultConfigDirectory("Live GPT"), "config.json");

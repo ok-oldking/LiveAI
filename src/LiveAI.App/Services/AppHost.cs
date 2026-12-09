@@ -22,6 +22,29 @@ public sealed class AppHost : IAsyncDisposable
         SpeechServer = new AudioCppSpeechServer { ServerStarted = platform.Desktop.EndWithApp };
         SpeechServer.Configure(CreateAudioSettings());
         Voice = new LocalVoice(SpeechServer, platform.Audio);
+        Dictation = new LocalDictation(platform.Microphone, _speechRecognizer);
+    }
+
+    private readonly LocalSpeechRecognizer _speechRecognizer = new();
+
+    /// <summary>Hold-to-talk recognized on this PC.</summary>
+    public LocalDictation Dictation { get; }
+
+    /// <summary>Whether speech is recognized on this PC rather than by the chat site.</summary>
+    public bool UsesLocalRecording => Settings.RecordingBackend == "sherpa";
+
+    /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
+    public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0
+        ? Settings.SttDownloadSource
+        : SpeechModelSource.Default(Localizer.Instance.Language);
+
+    /// <summary>The model download in progress, kept here so it continues when Settings closes.</summary>
+    public SpeechModelDownload SpeechDownload { get; } = new();
+
+    /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
+    public void PreloadSpeech()
+    {
+        if (UsesLocalRecording) Dictation.Preload(Settings.SttModel, Settings.SttLanguage);
     }
 
     public PlatformServices Platform { get; }
@@ -58,6 +81,7 @@ public sealed class AppHost : IAsyncDisposable
         SpeechServer.Configure(CreateAudioSettings());
         Platform.Hotkeys.SetBindings(HotkeyBindings());
         if (UsesLocalVoice) Voice.Preload();
+        PreloadSpeech();
     }
 
     public IReadOnlyDictionary<HotkeyAction, string> HotkeyBindings() => new Dictionary<HotkeyAction, string>
@@ -71,6 +95,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         Platform.Hotkeys.Stop();
         Voice.Dispose();
+        _speechRecognizer.Dispose();
         SpeechServer.Dispose();
         Store.SaveNow();
         await Browser.DisposeAsync();

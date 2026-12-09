@@ -14,7 +14,7 @@ namespace LiveAI.App.Services;
 /// </summary>
 public static class Snapshots
 {
-    private static readonly string[] Pages = ["general", "shortcuts", "chat", "screenshots", "voice", "pet", "about"];
+    private static readonly string[] Pages = ["general", "shortcuts", "chat", "screenshots", "recording", "reading", "pet", "about"];
 
     public static async Task RenderAsync(string folder, OverlayWindow overlay, Func<SettingsWindow> openSettings, bool exitAfter, Action exit)
     {

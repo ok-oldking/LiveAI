@@ -8,4 +8,5 @@ public sealed record PlatformServices(
     IHotkeyService Hotkeys,
     IScreenCapture Capture,
     IAudioOutput Audio,
-    IDesktopIntegration Desktop);
+    IDesktopIntegration Desktop,
+    IMicrophone Microphone);

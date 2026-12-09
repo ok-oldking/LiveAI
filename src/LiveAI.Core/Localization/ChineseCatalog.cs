@@ -1,4 +1,4 @@
-namespace LiveAI.Core.Localization;
+﻿namespace LiveAI.Core.Localization;
 
 /// <summary>Simplified Chinese strings, keyed by the English source text.</summary>
 public static class ChineseCatalog
@@ -122,11 +122,6 @@ public static class ChineseCatalog
         ["Point at something and ask what it is."] = "指着某样东西，问它是什么。",
         ["Choose what to capture with the screen picker next to the message box: a whole screen, one window, or no screenshot. LiveAI hides itself from its own screenshots. Images are sent losslessly, scaled to at most 1920 pixels."] =
             "在输入框旁的截图来源中选择截取整个屏幕、某个窗口或不截图。LiveAI 不会出现在自己的截图里。图片以无损格式发送，最长边不超过 1920 像素。",
-        ["Voice"] = "语音",
-        ["Listening"] = "语音输入",
-        ["Your voice is transcribed by the chat site, so it understands every language the site does. Allow the microphone in the browser the first time."] =
-            "语音由对话网站转写，网站支持的语言都能识别。第一次使用时请在浏览器中允许麦克风。",
-        ["Reading replies aloud"] = "朗读回复",
         ["The chat site reads replies (Read aloud)"] = "由对话网站朗读（大声朗读）",
         ["Nothing to install. Starts once the reply is complete."] = "无需安装，回复完成后开始朗读。",
         ["A local voice with audio.cpp"] = "使用 audio.cpp 本地语音",
@@ -222,6 +217,41 @@ public static class ChineseCatalog
         ["Packing the latest day's logs…"] = "正在打包最近一天的日志…",
         ["Exported {0} ({1:F2} MB)"] = "已导出 {0}（{1:F2} MB）",
         ["Could not export the logs: {0}"] = "无法导出日志：{0}",
+        ["Recognize speech on this PC"] = "在本机识别语音",
+        ["The chat site recognizes speech"] = "由聊天网站识别语音",
+        ["Understands every language the site does. Allow the microphone in the browser the first time."] = "支持网站支持的所有语言。首次使用时需在浏览器中允许麦克风。",
+        ["Speech model"] = "语音模型",
+        ["Detect automatically"] = "自动识别",
+        ["Mostly Chinese"] = "主要说中文",
+        ["Mostly English"] = "主要说英文",
+        ["Microphone"] = "麦克风",
+        ["Windows default"] = "Windows 默认",
+        ["{0} (not connected)"] = "{0}（未连接）",
+        ["Recognized"] = "已识别",
+        ["The microphone is listening"] = "麦克风正在听",
+        ["The microphone was silent"] = "麦克风没有声音",
+        ["The microphone captured no audio"] = "麦克风没有录到声音",
+        ["Fast and private: a speech model is downloaded once, then everything runs offline."] = "快速且私密：语音模型只需下载一次，之后完全离线运行。",
+        ["Download from"] = "下载来源",
+        ["Download"] = "下载",
+        ["Delete"] = "删除",
+        ["downloaded"] = "已下载",
+        ["Hugging Face mirror (hf-mirror.com)"] = "Hugging Face 镜像（hf-mirror.com）",
+        ["ModelScope (魔搭)"] = "魔搭 ModelScope",
+        ["Chinese + English"] = "中文 + 英文",
+        ["Chinese (most accurate)"] = "中文（最准确）",
+        ["English (most accurate)"] = "英文（最准确）",
+        ["English (fast)"] = "英文（快速）",
+        ["English (smallest)"] = "英文（最小）",
+        ["Downloading {0} from {1}: {2:F0} of {3:F0} MB"] = "正在从 {1} 下载 {0}：{2:F0} / {3:F0} MB",
+        ["Ready. Stored in {0}"] = "已就绪，保存在 {0}",
+        ["Not downloaded yet ({0}). Hold-to-talk needs it."] = "尚未下载（{0}）。按住说话需要它。",
+        ["Download cancelled"] = "下载已取消",
+        ["Download the speech model in Settings, Recording first"] = "请先在“设置 → 录音”中下载语音模型",
+        ["Recording"] = "录音",
+        ["Reading aloud"] = "朗读",
+        ["Who recognizes your speech"] = "由谁识别你的语音",
+        ["Who reads replies aloud"] = "由谁朗读回复",
         ["Drag to resize; double-click to fit the reply"] = "拖动调整大小；双击恢复为适应回复",
     };
 }

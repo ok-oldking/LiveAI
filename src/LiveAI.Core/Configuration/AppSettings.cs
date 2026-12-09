@@ -48,13 +48,17 @@ public sealed class AppSettings
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
 
-    /// <summary>"web" (the chat site's dictation) or "sherpa" (local, not yet ported).</summary>
-    public string RecordingBackend { get; set; } = "web";
+    /// <summary>"sherpa" (recognized on this PC by the shipped sherpa-onnx models) or "web" (the chat site's dictation).</summary>
+    public string RecordingBackend { get; set; } = "sherpa";
     /// <summary>"web" (the chat site's Read aloud) or "audiocpp".</summary>
     public string PlayingBackend { get; set; } = "web";
 
-    public string SttLanguage { get; set; } = "zh";
-    public string SttModel { get; set; } = "zh_zipformer_ctc_int8_2025_07_03";
+    /// <summary>For SenseVoice: "auto", "zh" or "en".</summary>
+    public string SttLanguage { get; set; } = "auto";
+    /// <summary>A key of <see cref="Voice.SpeechModels.All"/>; downloaded in Settings.</summary>
+    public string SttModel { get; set; } = Voice.SpeechModels.SenseVoice;
+    /// <summary>Where speech models download from; empty picks by language (ModelScope for Chinese).</summary>
+    public string SttDownloadSource { get; set; } = "";
     public string SttInputDevice { get; set; } = "";
 
     public string AudiocppInstallation { get; set; } = "";
@@ -79,6 +83,10 @@ public sealed class AppSettings
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
         if (RecordingBackend is not ("web" or "sherpa")) RecordingBackend = d.RecordingBackend;
+        SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
+        if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
+        if (SttLanguage is not ("auto" or "zh" or "en")) SttLanguage = "auto";
+        SttInputDevice ??= "";
         if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         if (DefaultProvider is not ("chatgpt" or "gemini")) DefaultProvider = d.DefaultProvider;
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();

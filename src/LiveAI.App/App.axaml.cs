@@ -136,7 +136,12 @@ public partial class App : Application
             return;
         }
         _settings = new SettingsWindow(new SettingsViewModel(_host), firstRun);
-        _settings.Closed += (_, _) => { _host.ApplySettings(); _settings = null; };
+        _settings.Closed += (_, _) =>
+        {
+            (_settings?.DataContext as SettingsViewModel)?.Detach();
+            _host.ApplySettings();
+            _settings = null;
+        };
         if (offscreen)
         {
             _settings.WindowStartupLocation = WindowStartupLocation.Manual;

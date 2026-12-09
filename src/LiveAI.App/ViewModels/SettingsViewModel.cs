@@ -72,6 +72,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<PetChoice> Pets { get; } = [];
     public ObservableCollection<AudioCppModel> VoiceModels { get; } = [];
     public ObservableCollection<Choice> Gpus { get; } = [];
+    public ObservableCollection<Choice> SpeechModelChoices { get; } = [];
+    public IReadOnlyList<Choice> SpeechSources { get; } =
+        SpeechModelSource.All.Select(s => new Choice(s.Key, T(s.Label))).ToList();
+    public IReadOnlyList<Choice> SpeechLanguages { get; } =
+        [new("auto", T("Detect automatically")), new("zh", T("Mostly Chinese")), new("en", T("Mostly English"))];
+    public ObservableCollection<Choice> Microphones { get; } = [];
+    public bool ShowSpeechLanguage => UseLocalRecording && SpeechModel is { } m && SpeechModels.Get(m.Value).Kind == SpeechModelKind.SenseVoice;
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
     public string VersionLabel => T("Version {0}", Version);
@@ -93,6 +100,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _browsersFound = "";
 
     [ObservableProperty] private bool _captureCursor;
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSpeechLanguage))] private bool _useLocalRecording;
+    [ObservableProperty] private bool _useWebRecording;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSpeechLanguage))] private Choice? _speechModel;
+    [ObservableProperty] private Choice? _speechLanguage;
+    [ObservableProperty] private Choice? _microphone;
+    [ObservableProperty] private Choice? _speechSource;
+    [ObservableProperty] private bool _speechModelInstalled;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(DownloadSpeechModelCommand), nameof(DeleteSpeechModelCommand))]
+    private bool _isDownloadingSpeech;
+    [ObservableProperty] private double _speechDownloadPercent;
+    [ObservableProperty] private string _speechModelStatus = "";
+    [ObservableProperty] private bool _speechModelStatusError;
 
     [ObservableProperty] private bool _useWebVoice;
     [ObservableProperty] private bool _useLocalVoice;
@@ -128,6 +148,18 @@ public sealed partial class SettingsViewModel : ObservableObject
         BrowserHeadless = S.BrowserHeadless;
         LoadBrowsers();
         CaptureCursor = S.CaptureCursor;
+        UseLocalRecording = S.RecordingBackend == "sherpa";
+        UseWebRecording = !UseLocalRecording;
+        LoadSpeechModels();
+        SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource) ?? SpeechSources[0];
+        _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
+        SpeechLanguage = SpeechLanguages.FirstOrDefault(c => c.Value == S.SttLanguage) ?? SpeechLanguages[0];
+        Microphones.Clear();
+        Microphones.Add(new Choice("", T("Windows default")));
+        foreach (var name in _host.Dictation.InputDevices()) Microphones.Add(new Choice(name, name));
+        if (S.SttInputDevice.Length > 0 && Microphones.All(m => m.Value != S.SttInputDevice))
+            Microphones.Add(new Choice(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
+        Microphone = Microphones.FirstOrDefault(m => m.Value == S.SttInputDevice) ?? Microphones[0];
         UseLocalVoice = S.PlayingBackend == "audiocpp";
         UseWebVoice = !UseLocalVoice;
         AudioCppFolder = S.AudiocppInstallation;
@@ -166,6 +198,97 @@ public sealed partial class SettingsViewModel : ObservableObject
             ?? VoiceModels.FirstOrDefault();
     }
 
+    // ------------------------------------------------------------------
+    // Speech models
+
+    private void LoadSpeechModels()
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        var selected = SpeechModel?.Value ?? S.SttModel;
+        SpeechModelChoices.Clear();
+        foreach (var model in SpeechModels.All)
+        {
+            var state = SpeechModels.IsInstalled(model) ? $" · {T("downloaded")}" : "";
+            SpeechModelChoices.Add(new Choice(model.Key, $"{T(model.Languages)} · {model.Label}{state}"));
+        }
+        SpeechModel = SpeechModelChoices.FirstOrDefault(c => c.Value == selected) ?? SpeechModelChoices[0];
+        _loading = wasLoading;
+        RefreshSpeechModel();
+    }
+
+    private void OnSpeechDownloadChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        var download = _host.SpeechDownload;
+        // A finished download changes the "downloaded" marks in the list.
+        if (!download.IsRunning && IsDownloadingSpeech) LoadSpeechModels();
+        else RefreshSpeechModel();
+    });
+
+    private void RefreshSpeechModel()
+    {
+        if (SpeechModel is not { } choice) return;
+        var model = SpeechModels.Get(choice.Value);
+        var download = _host.SpeechDownload;
+        IsDownloadingSpeech = download.IsRunning;
+        SpeechModelInstalled = SpeechModels.IsInstalled(model);
+        SpeechModelStatusError = false;
+        if (download.IsRunning && download.Progress is { } progress)
+        {
+            var name = SpeechModels.Get(download.ModelKey!).Label;
+            var source = SpeechModelSource.All.FirstOrDefault(s => s.Key == progress.Source)?.Label ?? progress.Source;
+            SpeechDownloadPercent = progress.Fraction * 100;
+            SpeechModelStatus = T("Downloading {0} from {1}: {2:F0} of {3:F0} MB", name, T(source),
+                progress.Downloaded / 1048576d, progress.Total / 1048576d);
+        }
+        else if (download.ModelKey == model.Key && download.Error.Length > 0)
+        {
+            SpeechModelStatus = T(download.Error);
+            SpeechModelStatusError = download.Error != "Download cancelled";
+        }
+        else SpeechModelStatus = SpeechModelInstalled
+            ? T("Ready. Stored in {0}", SpeechModels.Directory(model))
+            : T("Not downloaded yet ({0}). Hold-to-talk needs it.", model.SizeLabel);
+    }
+
+    private bool CanChangeSpeechModel() => !IsDownloadingSpeech;
+
+    [RelayCommand(CanExecute = nameof(CanChangeSpeechModel))]
+    private void DownloadSpeechModel()
+    {
+        if (SpeechModel is not { } choice) return;
+        var model = SpeechModels.Get(choice.Value);
+        _host.Dictation.Unload(model.Key);
+        _host.SpeechDownload.Start(model, SpeechSource?.Value ?? _host.SpeechDownloadSource, () =>
+        {
+            if (S.SttModel == model.Key) _host.PreloadSpeech();
+        });
+    }
+
+    [RelayCommand]
+    private void CancelSpeechDownload() => _host.SpeechDownload.Cancel();
+
+    [RelayCommand(CanExecute = nameof(CanChangeSpeechModel))]
+    private void DeleteSpeechModel()
+    {
+        if (SpeechModel is not { } choice) return;
+        var model = SpeechModels.Get(choice.Value);
+        try
+        {
+            _host.Dictation.Unload(model.Key);
+            SpeechModels.Delete(model);
+            Log.Info($"Deleted speech model {model.Key}");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("Could not delete the speech model", error);
+        }
+        LoadSpeechModels();
+    }
+
+    /// <summary>Stop listening to the download when the window closes.</summary>
+    public void Detach() => _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
+
     private void RefreshVoiceStatus()
     {
         var server = AudioCppInstallation.FindServer(AudioCppFolder);
@@ -201,6 +324,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnDefaultSiteChanged(Choice? value) { if (value is not null) Save(s => s.DefaultProvider = value.Value); }
     partial void OnBrowserHeadlessChanged(bool value) => Save(s => s.BrowserHeadless = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
+    partial void OnUseLocalRecordingChanged(bool value) => Save(s => s.RecordingBackend = value ? "sherpa" : "web");
+    partial void OnSpeechModelChanged(Choice? value)
+    {
+        if (value is null) return;
+        Save(s => s.SttModel = value.Value);
+        RefreshSpeechModel();
+    }
+    // Saved only when changed here, so the default keeps following the app's language until then.
+    partial void OnSpeechSourceChanged(Choice? value)
+    {
+        if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
+    }
+    partial void OnSpeechLanguageChanged(Choice? value) { if (value is not null) Save(s => s.SttLanguage = value.Value); }
+    partial void OnMicrophoneChanged(Choice? value) { if (value is not null) Save(s => s.SttInputDevice = value.Value); }
     partial void OnUseLocalVoiceChanged(bool value) => Save(s => s.PlayingBackend = value ? "audiocpp" : "web");
     partial void OnAudioCppFolderChanged(string value)
     {

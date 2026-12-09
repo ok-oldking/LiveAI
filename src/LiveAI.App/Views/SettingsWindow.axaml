@@ -85,8 +85,14 @@
         </ListBoxItem>
         <ListBoxItem>
           <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Recording'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconSpeaker}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Voice'}" VerticalAlignment="Center" />
+            <TextBlock Text="{l:Tr 'Reading aloud'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
         <ListBoxItem>
@@ -253,16 +259,59 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Voice'}" />
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Recording'}" />
             <Border Classes="card">
               <StackPanel Spacing="6">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Listening'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your voice is transcribed by the chat site, so it understands every language the site does. Allow the microphone in the browser the first time.'}" />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Who recognizes your speech'}" />
+                <RadioButton GroupName="recording" IsChecked="{Binding UseLocalRecording}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'Recognize speech on this PC'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Fast and private: a speech model is downloaded once, then everything runs offline.'}" />
+                  </StackPanel>
+                </RadioButton>
+                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="28,0,0,4" IsVisible="{Binding UseLocalRecording}">
+                  <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Speech model'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Speech model'}" Grid.Row="0" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding SpeechModelChoices}" SelectedItem="{Binding SpeechModel}" />
+                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" Margin="0,2,0,6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Classes="accent" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding !SpeechModelInstalled}"
+                              Content="{l:Tr 'Download'}" />
+                      <Button Command="{Binding CancelSpeechDownloadCommand}" IsVisible="{Binding IsDownloadingSpeech}"
+                              Content="{l:Tr 'Cancel'}" />
+                      <Button Command="{Binding DeleteSpeechModelCommand}" IsVisible="{Binding SpeechModelInstalled}"
+                              Content="{l:Tr 'Delete'}" />
+                    </StackPanel>
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding SpeechDownloadPercent}" IsVisible="{Binding IsDownloadingSpeech}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SpeechModelStatus}"
+                               Classes.error="{Binding SpeechModelStatusError}" />
+                  </StackPanel>
+                  <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Download from'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
+                  <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Language'}" IsVisible="{Binding ShowSpeechLanguage}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Language'}" Grid.Row="3" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding SpeechLanguages}" SelectedItem="{Binding SpeechLanguage}" IsVisible="{Binding ShowSpeechLanguage}" />
+                  <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'Microphone'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Row="4" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
+                </Grid>
+                <RadioButton GroupName="recording" IsChecked="{Binding UseWebRecording}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'The chat site recognizes speech'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Understands every language the site does. Allow the microphone in the browser the first time.'}" />
+                  </StackPanel>
+                </RadioButton>
               </StackPanel>
             </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Reading aloud'}" />
             <Border Classes="card">
               <StackPanel Spacing="10">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Reading replies aloud'}" />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
                 <RadioButton GroupName="voice" IsChecked="{Binding UseWebVoice}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'The chat site reads replies (Read aloud)'}" />

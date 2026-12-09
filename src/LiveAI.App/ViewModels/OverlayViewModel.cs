@@ -38,6 +38,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     private bool _dictationScreenshotAttached;
     private DateTime _pressedAt;
     private CancellationTokenSource? _startCancel;
+    // With local recording the screenshot taken at the press waits here until the text is sent.
+    private byte[]? _dictationScreenshot;
+    private bool _localDictation;
 
     // Screenshots the user added with the add-screenshot shortcut.
     private string? _addedScreenshotTabId;
@@ -170,6 +173,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Browser.Start();
         _elevationTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
+        _host.PreloadSpeech();
         SetStatus(T("Connecting to the browser…"));
     }
 
@@ -251,6 +255,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         browser.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
         browser.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
         browser.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
+        _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
+        _host.Dictation.Finished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
         browser.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
         browser.HistoryLoaded += (_, _, messages) => Post(() => OnHistoryLoaded(messages));
         browser.DestinationsChanged += (tabId, destinations) => Post(() =>
@@ -562,7 +568,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError("Select a chat window first");
             return;
         }
-        if (!SelectedSiteAccepts(Capability.Dictation))
+        var local = _host.UsesLocalRecording;
+        if (!local && !SelectedSiteAccepts(Capability.Dictation))
         {
             _dictationHeld = false;
             ShowError("This chat site has no voice input");
@@ -572,8 +579,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationTabId = tab.Id;
         _startCancel = null;
         _dictationScreenshotAttached = false;
+        _dictationScreenshot = null;
+        _localDictation = local;
         Dictation = DictationPhase.Starting;
-        SetStatus(T("Waiting for the browser to start listening…"));
+        SetStatus(local ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
 
         byte[]? screenshot = null;
         // Screenshots added with the shortcut are sent instead of a new one.
@@ -596,9 +605,30 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus(T("Dictation cancelled"));
             return;
         }
+        if (local)
+        {
+            _dictationScreenshot = screenshot;
+            var cancel = new CancellationTokenSource();
+            cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true));
+            _startCancel = cancel;
+            _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttLanguage, _host.Settings.SttInputDevice);
+            return;
+        }
         _dictationScreenshotAttached = screenshot is not null;
         if (screenshot is not null) ForgetAddedScreenshots(clearInBrowser: false);
         _startCancel = _host.Browser.RequestStartDictation(tab.Id, screenshot);
+    }
+
+    private void FinishListening(string tabId)
+    {
+        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: false);
+        else _host.Browser.RequestFinishDictation(tabId);
+    }
+
+    private void CancelListening(string tabId)
+    {
+        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true);
+        else _host.Browser.RequestCancelDictation(tabId);
     }
 
     private void FinishDictation()
@@ -622,15 +652,15 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         Dictation = DictationPhase.Finishing;
-        SetStatus(T("Finishing dictation…"));
-        _host.Browser.RequestFinishDictation(tabId);
+        SetStatus(_localDictation ? T("Transcribing…") : T("Finishing dictation…"));
+        FinishListening(tabId);
     }
 
     private void CancelDictation(string tabId, string message)
     {
         Dictation = DictationPhase.Cancelling;
         SetStatus(message);
-        _host.Browser.RequestCancelDictation(tabId);
+        CancelListening(tabId);
     }
 
     private void OnDictationStarted(bool success, string message)
@@ -640,7 +670,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (Dictation == DictationPhase.Cancelling && _dictationTabId is { } cancelledTab)
             {
                 // Listening began just before the release cancelled it.
-                _host.Browser.RequestCancelDictation(cancelledTab);
+                CancelListening(cancelledTab);
                 return;
             }
             if (Dictation != DictationPhase.Starting || _dictationTabId is not { } tabId) return;
@@ -664,6 +694,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
         var screenshotAttached = _dictationScreenshotAttached;
+        var pendingScreenshot = _dictationScreenshot;
         ResetDictation();
         if (!success)
         {
@@ -684,7 +715,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         if (_sendOnFinish && !wasCancelled && !restart && effectiveLength >= MinVoiceSendCharacters)
-            _ = SendAsync(recognized, fromDictation: true, screenshotAttached);
+            _ = SendAsync(recognized, fromDictation: true, screenshotAttached, pendingScreenshot);
         else if (!restart) AutoHideRequested?.Invoke(6_000);
 
         if (restart) _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
@@ -696,6 +727,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationTabId = null;
         _startCancel = null;
         _dictationScreenshotAttached = false;
+        _dictationScreenshot = null;
     }
 
     // ------------------------------------------------------------------
@@ -764,13 +796,14 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private bool CanSend() => ComposerText.Trim().Length > 0;
 
-    private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached)
+    private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null)
     {
         text = text.Trim();
         if (SelectedTab is not { } tab) { ShowError("Select a chat window first"); return; }
         if (text.Length == 0) return;
 
-        byte[]? screenshot = null;
+        byte[]? screenshot = takenScreenshot;
+        if (screenshot is not null) screenshotAttached = true;
         var withAdded = HasAddedScreenshots(tab.Id);
         var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : true;
         if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedSiteAccepts(Capability.ImageUpload)
