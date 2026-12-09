@@ -225,28 +225,9 @@
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="10">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Which browser'}" />
-                <RadioButton GroupName="browser" IsChecked="{Binding UseOwnBrowser}">
-                  <StackPanel>
-                    <TextBlock Text="{l:Tr 'A separate browser window for LiveAI (recommended)'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Uses Chrome or Edge with its own profile, so your normal browsing is untouched.'}" />
-                  </StackPanel>
-                </RadioButton>
-                <CheckBox Margin="28,0,0,0" IsVisible="{Binding UseOwnBrowser}" IsChecked="{Binding BrowserHeadless}"
-                          Content="{l:Tr 'Run it hidden once you are signed in'}" />
-                <RadioButton GroupName="browser" IsChecked="{Binding UseExistingBrowser}">
-                  <StackPanel>
-                    <TextBlock Text="{l:Tr 'My own Chrome or Edge'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Connects to the browser you already use. Turn on remote debugging there first.'}" />
-                  </StackPanel>
-                </RadioButton>
-                <StackPanel Margin="28,0,0,0" Spacing="8" IsVisible="{Binding UseExistingBrowser}">
-                  <Grid ColumnDefinitions="Auto,*">
-                    <TextBlock Classes="label" Text="{l:Tr 'Profile'}" Margin="0,0,12,0" />
-                    <ComboBox AutomationProperties.Name="{l:Tr 'Profile'}" Grid.Column="1" MinWidth="260" ItemsSource="{Binding BrowserProfiles}" SelectedItem="{Binding BrowserProfile}" />
-                  </Grid>
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'In Chrome or Edge, open chrome://inspect/#remote-debugging (or edge://inspect) and allow remote debugging, then press Reconnect.'}" />
-                </StackPanel>
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Browser'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Uses Chrome or Edge with its own profile, so your normal browsing is untouched.'}" />
+                <CheckBox IsChecked="{Binding BrowserHeadless}" Content="{l:Tr 'Run it hidden once you are signed in'}" />
                 <TextBlock Classes="caption" Text="{Binding BrowsersFound}" />
               </StackPanel>
             </Border>

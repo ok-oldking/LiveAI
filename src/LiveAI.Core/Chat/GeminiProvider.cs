@@ -324,6 +324,13 @@ public sealed partial class GeminiProvider : IChatProvider
             .ToList();
     }
 
+    public bool IsConversationUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && MatchesUrl(url)
+        && Regex.IsMatch(uri.AbsolutePath, "/app/[0-9a-zA-Z]+", RegexOptions.None);
+
+    /// <summary>Reading Gemini conversations is not supported yet; the view keeps the replies it saw.</summary>
+    public Task<IReadOnlyList<ChatMessage>> ReadHistoryAsync(IPage page) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+
     public async Task OpenDestinationAsync(IPage page, string url)
     {
         if (!MatchesUrl(url)) throw new ArgumentException($"Not a Gemini address: {url}");

@@ -1,4 +1,4 @@
-element => {
+async element => {
     const citationSelector = [
         '[data-testid="webpage-citation-pill"]',
         '[data-testid="webpage-citation-card"]',
@@ -402,6 +402,20 @@ element => {
         pre.appendChild(code);
         row.replaceWith(pre);
     }
+    // KaTeX draws formulas for the eye only (hidden from screen readers) and keeps the TeX
+    // source beside them. Show that source as code: it survives the reduction intact.
+    for (const math of clone.querySelectorAll('.katex')) {
+        const tex = math.querySelector('annotation[encoding="application/x-tex"]');
+        if (!tex || !clone.contains(math)) continue;
+        const code = clone.ownerDocument.createElement('code');
+        code.textContent = tex.textContent.trim();
+        const display = math.closest('.katex-display');
+        if (display) {
+            const paragraph = clone.ownerDocument.createElement('p');
+            paragraph.appendChild(code);
+            display.replaceWith(paragraph);
+        } else math.replaceWith(code);
+    }
     clone.querySelectorAll([
         '[data-markdown-copy="exclude"]',
         '.code-block-decoration',
@@ -421,9 +435,60 @@ element => {
         'script', 'style', 'iframe', 'svg', '.sr-only'
     ].join(',')).forEach(node => node.remove());
 
+    // Code editors (CodeMirror) put each line in its own element with no newline
+    // characters, so textContent would run every line together.
+    const codeText = block => {
+        const lines = block.querySelectorAll('.cm-line');
+        if (lines.length) return Array.from(lines, line => line.textContent || '').join('\n');
+        const root = block.querySelector('code') || block.querySelector('pre') || block;
+        let out = '';
+        const walk = node => {
+            if (node.nodeType === Node.TEXT_NODE) { out += node.textContent; return; }
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            if (node.tagName === 'BR') { out += '\n'; return; }
+            const lineBlock = ['DIV', 'P', 'LI', 'TR'].includes(node.tagName);
+            if (lineBlock && out && !out.endsWith('\n')) out += '\n';
+            node.childNodes.forEach(walk);
+            if (lineBlock && out && !out.endsWith('\n')) out += '\n';
+        };
+        walk(root);
+        return out.replace(/\n+$/, '');
+    };
+    // The reply view draws raster images only, so turn chart SVGs into PNGs here.
+    // Results are cached on the page: the reply is read again on every poll.
+    const svgCache = window.__liveAiSvgPng || (window.__liveAiSvgPng = new Map());
+    const svgToPng = (source, width, height) => new Promise(resolve => {
+        const picture = new Image();
+        const timer = setTimeout(() => resolve(null), 2000);
+        picture.onload = () => {
+            clearTimeout(timer);
+            try {
+                const scale = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+                const canvas = element.ownerDocument.createElement('canvas');
+                canvas.width = Math.round((width || picture.naturalWidth || 300) * scale);
+                canvas.height = Math.round((height || picture.naturalHeight || 150) * scale);
+                canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+                resolve(canvas.toDataURL('image/png'));
+            } catch (_) { resolve(null); }
+        };
+        picture.onerror = () => { clearTimeout(timer); resolve(null); };
+        picture.src = source;
+    });
+    for (const image of clone.querySelectorAll('img[src^="data:image/svg+xml"]')) {
+        const source = image.getAttribute('src');
+        let png = svgCache.get(source);
+        if (png === undefined) {
+            png = await svgToPng(source, parseFloat(image.getAttribute('width')), parseFloat(image.getAttribute('height')));
+            if (svgCache.size >= 40) svgCache.clear();
+            svgCache.set(source, png);
+        }
+        if (png) image.setAttribute('src', png);
+    }
+
     const escape = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
         .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const allowed = new Set(['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's',
+    // div is kept so separate rows (checklist items, chart legends) stay on their own lines.
+    const allowed = new Set(['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'div',
         'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote',
         'pre', 'code', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
         'hr', 'sub', 'sup']);
@@ -498,8 +563,7 @@ element => {
             };
         }
         if (tag === 'pre' || tag === 'code-block' || node.getAttribute('data-markdown-copy') === 'code-block') {
-            const code = node.querySelector('code') || node.querySelector('pre') || node;
-            const text = code.textContent || '';
+            const text = codeText(node);
             const language = node.getAttribute('data-live-gpt-language');
             const attrs = language ? ` data-live-gpt-language="${escape(language)}"` : '';
             return {text: text + '\n', speech: '\n', html: `<pre${attrs}><code>${escape(text)}</code></pre>`, hasBadge: false};

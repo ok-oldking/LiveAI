@@ -21,12 +21,20 @@ async limit => {
             for (const item of (chats && chats.items) || []) {
                 if (item && typeof item.id === 'string') add(result.chats, item.title, '/c/' + item.id, limit);
             }
-            const sidebar = await json('/backend-api/gizmos/snorlax/sidebar?conversations_per_gizmo=0', {headers});
+            const sidebar = await json('/backend-api/gizmos/snorlax/sidebar?conversations_per_gizmo=' + limit, {headers});
             for (const entry of (sidebar && sidebar.items) || []) {
                 const gizmo = entry && entry.gizmo && (entry.gizmo.gizmo || entry.gizmo);
                 const shortUrl = gizmo && String(gizmo.short_url || gizmo.id || '');
                 if (shortUrl && shortUrl.startsWith('g-p-')) {
                     add(result.projects, gizmo.display && gizmo.display.name, '/g/' + shortUrl + '/project');
+                    // The project's own recent chats.
+                    const project = result.projects[result.projects.length - 1];
+                    if (project && !project.chats) {
+                        project.chats = [];
+                        for (const item of (entry.conversations && entry.conversations.items) || []) {
+                            if (item && typeof item.id === 'string') add(project.chats, item.title, '/g/' + shortUrl + '/c/' + item.id, limit);
+                        }
+                    }
                 }
             }
         }

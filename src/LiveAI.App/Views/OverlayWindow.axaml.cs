@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
@@ -18,6 +18,7 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _focusTimer;
     private readonly DispatcherTimer _geometryTimer;
     private bool _placed;
+    private (int ScreenX, double Width)? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
     private readonly MenuFlyout ChatsMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
@@ -40,6 +41,7 @@ public partial class OverlayWindow : Window
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         vm.RevealRequested += Reveal;
+        vm.HistoryChanged += () => Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         vm.AutoHideRequested += ScheduleAutoHide;
         vm.HideRequested += Hide;
         vm.RestoreFocusRequested += () => _host.Platform.Desktop.RestoreForegroundWindow();
@@ -57,20 +59,30 @@ public partial class OverlayWindow : Window
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.KeyDown += OnInputKeyDown;
+        // The window is not resizable by the system (that would also let the height be dragged and
+        // stop it sizing to its content), so the grip sets the width itself.
         ResizeGrip.PointerPressed += (_, e) =>
         {
-            if (!_vm.IsLocked && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            {
-                BeginResizeDrag(WindowEdge.East, e);
-                _geometryTimer.Start();
-            }
+            if (_vm.IsLocked || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            _resizeStart = (this.PointToScreen(e.GetPosition(this)).X, Bounds.Width);
+            e.Pointer.Capture(ResizeGrip);
+            e.Handled = true;
         };
+        ResizeGrip.PointerMoved += (_, e) =>
+        {
+            if (_resizeStart is not { } start) return;
+            var x = this.PointToScreen(e.GetPosition(this)).X;
+            Width = Math.Clamp(start.Width + (x - start.ScreenX) / DesktopScaling, MinWidth, MaxWidth);
+        };
+        ResizeGrip.PointerReleased += (_, e) => EndResize(e.Pointer);
+        ResizeGrip.PointerCaptureLost += (_, _) => { if (_resizeStart is not null) { _resizeStart = null; _geometryTimer.Start(); } };
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
         ModelButton.Flyout = ModelMenu;
         ChatsButton.Flyout = ChatsMenu;
         ModelMenu.Opening += (_, _) => { if (_vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
         ChatsMenu.Opening += (_, _) => _vm.RefreshDestinations();
         PositionChanged += (_, _) => _geometryTimer.Start();
+        SizeChanged += KeepBottomEdge;
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(() =>
         {
             BuildModelMenu();
@@ -99,9 +111,6 @@ public partial class OverlayWindow : Window
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
-        if (TryGetPlatformHandle()?.Handle is { } handle)
-            // Keep the overlay out of the screenshots it sends.
-            _host.Platform.Desktop.ExcludeFromCapture(handle, true);
         if (!_placed) { _placed = true; if (!KeepPosition) RestoreGeometry(); }
         if (KeepPosition)
         {
@@ -170,9 +179,17 @@ public partial class OverlayWindow : Window
     private void SetHeaderVisible(bool visible)
     {
         // Keep it visible while something in it needs attention.
-        var show = visible || !_vm.IsConnected || _vm.SelectedTab is null || TabPicker.IsDropDownOpen;
+        var show = visible || !_vm.IsConnected || _vm.SelectedTab is null || ChatsMenu.IsOpen || ModelMenu.IsOpen;
         Header.Opacity = show ? 1 : 0.0;
         Header.IsHitTestVisible = true;
+    }
+
+    private void EndResize(IPointer pointer)
+    {
+        if (_resizeStart is null) return;
+        _resizeStart = null;
+        pointer.Capture(null);
+        _geometryTimer.Start();
     }
 
     private void BeginDrag(object? sender, PointerPressedEventArgs e)
@@ -262,7 +279,7 @@ public partial class OverlayWindow : Window
         var newChat = new MenuItem { Header = T("New chat"), Icon = MenuIcon("IconPlus") };
         newChat.Click += (_, _) => _vm.NewChatCommand.Execute(null);
         ChatsMenu.Items.Add(newChat);
-        AddDestinations(T("Projects"), _vm.Destinations.Projects);
+        AddProjects(_vm.Destinations.Projects);
         AddDestinations(T("Recent chats"), _vm.Destinations.Chats);
         ChatsMenu.Items.Add(new Separator());
         var open = new MenuItem { Header = T("Open a chat site") };
@@ -276,6 +293,29 @@ public partial class OverlayWindow : Window
         var show = new MenuItem { Header = T("Show the browser"), Icon = MenuIcon("IconBrowser") };
         show.Click += (_, _) => _vm.ShowBrowserCommand.Execute(null);
         ChatsMenu.Items.Add(show);
+    }
+
+    /// <summary>Each project opens a submenu: a new chat in it, then its recent chats.</summary>
+    private void AddProjects(IReadOnlyList<Destination> projects)
+    {
+        if (projects.Count == 0) return;
+        ChatsMenu.Items.Add(new Separator());
+        ChatsMenu.Items.Add(new MenuItem { Header = T("Projects"), IsEnabled = false });
+        foreach (var project in projects)
+        {
+            var item = new MenuItem { Header = project.Title, Icon = MenuIcon("IconChat") };
+            var newChat = new MenuItem { Header = T("New chat in this project"), Icon = MenuIcon("IconPlus") };
+            newChat.Click += (_, _) => _vm.OpenDestination(project);
+            item.Items.Add(newChat);
+            if (project.ChatList.Count > 0) item.Items.Add(new Separator());
+            foreach (var chat in project.ChatList)
+            {
+                var chatItem = new MenuItem { Header = chat.Title };
+                chatItem.Click += (_, _) => _vm.OpenDestination(chat);
+                item.Items.Add(chatItem);
+            }
+            ChatsMenu.Items.Add(item);
+        }
     }
 
     private void AddDestinations(string header, IReadOnlyList<Destination> destinations)
@@ -297,6 +337,22 @@ public partial class OverlayWindow : Window
     // ------------------------------------------------------------------
     // Geometry
 
+    /// <summary>
+    /// The window sizes itself to its content; keep its bottom edge where it is so it grows
+    /// upward (expanding the reply, a longer reply) instead of running off the screen.
+    /// </summary>
+    private void KeepBottomEdge(object? sender, SizeChangedEventArgs e)
+    {
+        if (!e.HeightChanged || e.PreviousSize.Height <= 0 || KeepPosition || !_placed) return;
+        var delta = (int)Math.Round((e.NewSize.Height - e.PreviousSize.Height) * DesktopScaling);
+        if (delta == 0) return;
+        var y = Position.Y - delta;
+        // Never push the top above the screen it is on.
+        if (delta > 0 && (Screens.ScreenFromWindow(this) ?? Screens.Primary) is { } screen)
+            y = Math.Max(y, Math.Min(screen.WorkingArea.Y, Position.Y));
+        Position = new PixelPoint(Position.X, y);
+    }
+
     private void RestoreGeometry()
     {
         var saved = _host.Settings.WindowGeometry;
@@ -304,6 +360,9 @@ public partial class OverlayWindow : Window
         if (saved is [var x, var y, var w, ..] && Screens.ScreenFromPoint(new PixelPoint(x + 40, y + 40)) is not null)
         {
             Width = Math.Clamp(w / DesktopScaling, MinWidth, MaxWidth);
+            // Restore the bottom edge: the saved height can differ from the height now.
+            if (saved is [_, _, _, var h, ..] && h > 0 && Bounds.Height > 0)
+                y += h - (int)Math.Round(Bounds.Height * DesktopScaling);
             Position = new PixelPoint(x, y);
             return;
         }

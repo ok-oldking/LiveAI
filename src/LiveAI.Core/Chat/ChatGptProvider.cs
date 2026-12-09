@@ -27,7 +27,7 @@ public sealed partial class ChatGptProvider : IChatProvider
         "textarea[name=\"prompt-textarea\"]:visible";
 
     private const int PromptAcceptTimeoutMs = 10_000;
-    private const int RecentChatLimit = 5;
+    private const int RecentChatLimit = 12;
     private const int DictationResultTimeoutMs = 20_000;
     private const int DictationPollMs = 200;
 
@@ -666,12 +666,28 @@ public sealed partial class ChatGptProvider : IChatProvider
     public async Task<Destinations> ListDestinationsAsync(IPage page)
     {
         var found = await page.EvaluateAsync<JsonElement>(PageScripts.Get("chatgpt.destinations_script"), RecentChatLimit);
-        List<Destination> Read(string key) => found.Items(key)
-            .Select(item => (Title: item.Str("title"), Url: item.Str("url")))
+        List<Destination> Read(IEnumerable<JsonElement> items) => items
+            .Select(item => (Title: item.Str("title"), Url: item.Str("url"), Item: item))
             .Where(item => MatchesUrl(item.Url))
-            .Select(item => new Destination(item.Title.Length > 0 ? item.Title : item.Url, item.Url))
+            .Select(item => new Destination(item.Title.Length > 0 ? item.Title : item.Url, item.Url,
+                item.Item.TryGetProperty("chats", out _) ? Read(item.Item.Items("chats")) : null))
             .ToList();
-        return new Destinations(Read("projects"), Read("chats"));
+        return new Destinations(Read(found.Items("projects")), Read(found.Items("chats")));
+    }
+
+    public bool IsConversationUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && MatchesUrl(url) && uri.AbsolutePath.Contains("/c/", StringComparison.Ordinal);
+
+    // The history script runs every reply through the live reply reader, so both render alike.
+    private static string HistoryScript => PageScripts.Get("chatgpt.history_script")
+        .Replace("__READ_CONTENT__", PageScripts.ResponseContent.Trim(), StringComparison.Ordinal);
+
+    public async Task<IReadOnlyList<ChatMessage>> ReadHistoryAsync(IPage page)
+    {
+        var found = await page.EvaluateAsync<JsonElement>(HistoryScript);
+        return found.Items()
+            .Select(item => new ChatMessage(item.Str("role"), item.Str("text"), item.Str("html"), (int)(item.Num("images") ?? 0)))
+            .ToList();
     }
 
     public async Task OpenDestinationAsync(IPage page, string url)

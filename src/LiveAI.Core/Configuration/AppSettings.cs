@@ -33,10 +33,7 @@ public sealed class AppSettings
     public Dictionary<string, ModelChoice> ChatModels { get; set; } = new();
     public string DefaultProvider { get; set; } = "chatgpt";
 
-    /// <summary>"persistent" (LiveAI's own browser profile) or "existing" (the user's browser over CDP).</summary>
-    public string BrowserMode { get; set; } = "persistent";
     public bool BrowserHeadless { get; set; }
-    public string BrowserProfile { get; set; } = "";
     public bool SetupCompleted { get; set; }
 
     public List<int> WindowGeometry { get; set; } = new();
@@ -77,11 +74,9 @@ public sealed class AppSettings
         if (SubtitleRows is < 2 or > 10) SubtitleRows = d.SubtitleRows;
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
-        if (BrowserMode is not ("persistent" or "existing")) BrowserMode = d.BrowserMode;
         if (RecordingBackend is not ("web" or "sherpa")) RecordingBackend = d.RecordingBackend;
         if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         if (DefaultProvider is not ("chatgpt" or "gemini")) DefaultProvider = d.DefaultProvider;
-        if (BrowserProfile.IndexOfAny(['/', '\\', '\0']) >= 0 || BrowserProfile is "." or "..") BrowserProfile = "";
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();

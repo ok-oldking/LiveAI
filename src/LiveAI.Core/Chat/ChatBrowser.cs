@@ -7,16 +7,12 @@ using Microsoft.Playwright;
 
 namespace LiveAI.Core.Chat;
 
+/// <summary>LiveAI always runs its own browser profile, with one chat page.</summary>
 public sealed record BrowserOptions(
-    /// <summary>"persistent" launches LiveAI's own profile; "existing" attaches to the user's browser.</summary>
-    string Mode,
     bool Headless,
-    string ProfileName,
     string DefaultProviderId,
     /// <summary>Playwright channels to try in order, e.g. "chrome", "msedge".</summary>
     IReadOnlyList<string> Channels,
-    /// <summary>User data folders of installed browsers, for "existing" mode.</summary>
-    IReadOnlyList<string> ExistingUserDataDirectories,
     /// <summary>Copy the Python app's signed-in profile when LiveAI's own was never used.</summary>
     bool ImportLegacyProfile = false);
 
@@ -75,6 +71,8 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     public event Action<string, Destinations>? DestinationsChanged;
     public event Action<bool, string>? DestinationOpened;
     public event Action<string, ModelPickerState>? ModelStateChanged;
+    /// <summary>The conversation now open in the chat page: tab id, address, messages.</summary>
+    public event Action<string, string, IReadOnlyList<ChatMessage>>? HistoryLoaded;
     public event Action<bool, string>? ModelSelected;
 
     public ChatBrowser(BrowserOptions options, IReadOnlyDictionary<string, IChatProvider>? providers = null)
@@ -115,11 +113,10 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         Log.Warning($"Browser worker has spent {seconds} s in: {step}");
     }
 
-    /// <summary>Apply new options; the browser reconnects when the mode or profile changed.</summary>
+    /// <summary>Apply new options; the browser reconnects when hidden mode changed.</summary>
     public void Reconfigure(BrowserOptions options)
     {
-        var reconnect = options.Mode != _options.Mode || options.ProfileName != _options.ProfileName
-                        || options.Headless != _options.Headless;
+        var reconnect = options.Headless != _options.Headless;
         _options = options;
         if (reconnect) { _forceVisible = false; RequestReconnect(); }
     }
@@ -150,13 +147,17 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         });
     }
 
+    /// <summary>Switch the one chat page to another site.</summary>
     public void OpenSite(string providerId) => Enqueue(async () =>
     {
         if (_context is null || !_providers.TryGetValue(providerId, out var provider)) return;
-        var page = await _context.NewPageAsync();
+        var page = MainPage() ?? await _context.NewPageAsync();
         await page.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
         await RefreshTabsAsync(force: true);
     });
+
+    /// <summary>Read the open conversation again and raise <see cref="HistoryLoaded"/>.</summary>
+    public void RequestHistory() => Enqueue(() => { _historyUrl = null; _historyWatch = null; return Task.CompletedTask; });
 
     private void Enqueue(Func<Task> request)
     {
@@ -198,6 +199,8 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                         Log.Error("Browser request failed", error);
                     }
                 }
+                Step("history");
+                await TrackHistoryAsync();
                 Step("send");
                 await ProcessPendingSendAsync();
                 Step("poll reply");
@@ -208,8 +211,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             catch (PlaywrightException error) when (!token.IsCancellationRequested)
             {
                 Log.Warning($"Browser connection error: {error.Message}");
-                if (_browser is { IsConnected: false } || _context is not null && Pages().Count == 0 && _options.Mode == "existing")
-                    await DisconnectAsync();
+                if (_browser is { IsConnected: false }) await DisconnectAsync();
             }
             catch (Exception error) when (!token.IsCancellationRequested)
             {
@@ -230,15 +232,12 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         try
         {
             _playwright ??= await Playwright.CreateAsync();
-            if (_options.Mode == "existing") await ConnectExistingAsync();
-            else await LaunchPersistentAsync();
+            await LaunchPersistentAsync();
         }
         catch (Exception error) when (error is PlaywrightException or InvalidOperationException or IOException)
         {
             Log.Warning($"Could not connect to the browser: {error.Message}");
-            SetStatus(_options.Mode == "existing"
-                ? "Waiting for your browser to allow remote debugging…"
-                : $"Could not start the browser: {FirstLine(error.Message)}");
+            SetStatus($"Could not start the browser: {FirstLine(error.Message)}");
             ConnectionChanged?.Invoke(false);
             return;
         }
@@ -266,7 +265,6 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         }
         Directory.CreateDirectory(userData);
         var args = new List<string> { "--disable-blink-features=AutomationControlled", "--hide-crash-restore-bubble" };
-        if (_options.ProfileName.Length > 0) args.Add($"--profile-directory={_options.ProfileName}");
         Exception? last = null;
         foreach (var channel in _options.Channels.DefaultIfEmpty(null!))
         {
@@ -293,18 +291,6 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             }
         }
         throw last ?? new InvalidOperationException("No browser channel is available");
-    }
-
-    private async Task ConnectExistingAsync()
-    {
-        var endpoint = BrowserDiscovery.FindCdpEndpoint(_options.ExistingUserDataDirectories)
-            ?? throw new InvalidOperationException("Remote debugging is not enabled in your browser");
-        SetStatus("Connecting to your browser…");
-        _browser = await _playwright!.Chromium.ConnectOverCDPAsync(endpoint, new() { Timeout = 30_000 });
-        _browser.Disconnected += (_, _) => { _context = null; _wake.Release(); };
-        _context = _browser.Contexts.FirstOrDefault() ?? throw new InvalidOperationException("The browser has no window open");
-        _headlessActive = false;
-        Log.Info($"Connected to the existing browser at {endpoint}");
     }
 
     /// <summary>A hidden browser cannot show a sign-in page; open a window when needed.</summary>
@@ -334,13 +320,6 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     {
         if (_context is null || Pages().Count > 0) return;
         var provider = _providers.GetValueOrDefault(_options.DefaultProviderId) ?? _providers[ChatProviders.DefaultId];
-        if (_options.Mode == "existing")
-        {
-            // In the user's own browser, add a tab rather than taking over one of theirs.
-            var page = await _context.NewPageAsync();
-            await page.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
-            return;
-        }
         var blank = _context.Pages.FirstOrDefault(p => p.Url is "about:blank" or "chrome://newtab/" or "edge://newtab/")
                     ?? await _context.NewPageAsync();
         await blank.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
@@ -356,7 +335,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         try
         {
             if (_browser is not null) await _browser.CloseAsync();
-            else if (_context is not null && _options.Mode != "existing") await _context.CloseAsync();
+            else if (_context is not null) await _context.CloseAsync();
         }
         catch (PlaywrightException) { }
         _browser = null;
@@ -368,6 +347,8 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             SetStatus("Browser disconnected");
         }
         if (_lastTabs.Count > 0) { _lastTabs = []; TabsChanged?.Invoke(_lastTabs); }
+        _historyUrl = null;
+        _historyWatch = null;
     }
 
     public async ValueTask DisposeAsync()
@@ -397,6 +378,9 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         catch (PlaywrightException) { return []; }
     }
 
+    /// <summary>LiveAI talks to one chat page: the first one showing a supported site.</summary>
+    private IPage? MainPage() => Pages().FirstOrDefault();
+
     private string IdOf(IPage page) => _pageIds.GetValue(page, _ => Guid.NewGuid().ToString("N")[..12]);
 
     private IPage? FindPage(string? tabId) =>
@@ -408,7 +392,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     private async Task RefreshTabsAsync(bool force = false)
     {
         var tabs = new List<ChatTab>();
-        foreach (var page in Pages())
+        foreach (var page in Pages().Take(1))
         {
             string title;
             Step($"refresh tabs: title of {page.Url}");
@@ -422,6 +406,67 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             _lastTabs = tabs;
             TabsChanged?.Invoke(tabs);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // History of the open conversation
+
+    private string? _historyUrl;
+    private HistoryWatch? _historyWatch;
+
+    private sealed class HistoryWatch(string url, long startedAt)
+    {
+        public string Url { get; } = url;
+        public long StartedAt { get; } = startedAt;
+        public long ReadAt { get; set; }
+        public int Count { get; set; } = -1;
+        public long CountSince { get; set; }
+    }
+
+    /// <summary>
+    /// When the chat page shows another conversation (picked here or in the browser), read its
+    /// messages once they stop changing. Addresses that change during a send are this app's
+    /// own conversation, so they are taken as already shown.
+    /// </summary>
+    private async Task TrackHistoryAsync()
+    {
+        var page = MainPage();
+        if (page is null) return;
+        var url = page.Url;
+        if (_pendingSend is not null || _activeResponse is not null)
+        {
+            _historyUrl = url;
+            _historyWatch = null;
+            return;
+        }
+        if (url == _historyUrl) return;
+        var now = Environment.TickCount64;
+        if (_historyWatch is not { } watch || watch.Url != url) _historyWatch = watch = new HistoryWatch(url, now);
+        if (now - watch.ReadAt < 600) return;
+        watch.ReadAt = now;
+
+        var provider = ProviderFor(page);
+        IReadOnlyList<ChatMessage> messages;
+        try { messages = await provider.ReadHistoryAsync(page); }
+        catch (PlaywrightException error)
+        {
+            // The page may be navigating; try again next round.
+            Log.Warning($"Could not read the conversation: {FirstLine(error.Message)}");
+            return;
+        }
+        var elapsed = now - watch.StartedAt;
+        if (messages.Count != watch.Count) { watch.Count = messages.Count; watch.CountSince = now; }
+        var steady = now - watch.CountSince >= 1_500;
+        // A conversation renders in steps after its address changes (prompts first, replies
+        // later): wait until it ends with a reply and its message count holds, but not forever.
+        var settled = provider.IsConversationUrl(url)
+            ? (steady && messages.Count > 0 && !messages[^1].IsUser) || elapsed >= 12_000
+            : steady || elapsed >= 3_000;
+        if (!settled) return;
+        _historyUrl = url;
+        _historyWatch = null;
+        Log.Info($"Loaded the conversation messages={messages.Count}");
+        HistoryLoaded?.Invoke(IdOf(page), url, messages);
     }
 
     /// <summary>Chromium throttles hidden tabs; make the selected chat behave as focused.</summary>

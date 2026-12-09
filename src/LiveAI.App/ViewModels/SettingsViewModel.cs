@@ -70,7 +70,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<PetChoice> Pets { get; } = [];
     public ObservableCollection<AudioCppModel> VoiceModels { get; } = [];
     public ObservableCollection<Choice> Gpus { get; } = [];
-    public ObservableCollection<Choice> BrowserProfiles { get; } = [];
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
     public string VersionLabel => T("Version {0}", Version);
@@ -89,10 +88,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _isElevated;
 
     [ObservableProperty] private Choice? _defaultSite;
-    [ObservableProperty] private bool _useOwnBrowser;
-    [ObservableProperty] private bool _useExistingBrowser;
     [ObservableProperty] private bool _browserHeadless;
-    [ObservableProperty] private Choice? _browserProfile;
     [ObservableProperty] private string _browsersFound = "";
 
     [ObservableProperty] private bool _captureCursor;
@@ -124,8 +120,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         HotkeyAddScreenshot = S.HotkeyAddScreenshot;
         IsElevated = _host.Platform.Desktop.IsElevated;
         DefaultSite = Sites.FirstOrDefault(s => s.Value == S.DefaultProvider) ?? Sites[0];
-        UseExistingBrowser = S.BrowserMode == "existing";
-        UseOwnBrowser = !UseExistingBrowser;
         BrowserHeadless = S.BrowserHeadless;
         LoadBrowsers();
         CaptureCursor = S.CaptureCursor;
@@ -156,12 +150,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         var browsers = _host.Platform.Desktop.FindBrowsers();
         BrowsersFound = browsers.Count == 0 ? T("No Chrome or Edge found. Install one to use LiveAI.")
             : T("Found: {0}", string.Join(", ", browsers.Select(b => b.Name)));
-        BrowserProfiles.Clear();
-        BrowserProfiles.Add(new Choice("", T("Default profile")));
-        foreach (var browser in browsers)
-        foreach (var (folder, name) in Core.Chat.BrowserDiscovery.ListProfiles(browser.UserDataDirectory))
-            if (BrowserProfiles.All(p => p.Value != folder)) BrowserProfiles.Add(new Choice(folder, $"{name} ({browser.Name})"));
-        BrowserProfile = BrowserProfiles.FirstOrDefault(p => p.Value == S.BrowserProfile) ?? BrowserProfiles[0];
     }
 
     private void LoadVoiceModels()
@@ -206,9 +194,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
     partial void OnHotkeyAddScreenshotChanged(string value) => Save(s => s.HotkeyAddScreenshot = value);
     partial void OnDefaultSiteChanged(Choice? value) { if (value is not null) Save(s => s.DefaultProvider = value.Value); }
-    partial void OnUseExistingBrowserChanged(bool value) => Save(s => s.BrowserMode = value ? "existing" : "persistent");
     partial void OnBrowserHeadlessChanged(bool value) => Save(s => s.BrowserHeadless = value);
-    partial void OnBrowserProfileChanged(Choice? value) { if (value is not null) Save(s => s.BrowserProfile = value.Value); }
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnUseLocalVoiceChanged(bool value) => Save(s => s.PlayingBackend = value ? "audiocpp" : "web");
     partial void OnAudioCppFolderChanged(string value)
@@ -244,7 +230,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
     [RelayCommand] private void OpenPetsFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.DownloadedPetsDirectory);
-    [RelayCommand] private void OpenRemoteDebuggingHelp() => _host.Platform.Desktop.OpenUrl("chrome://inspect/#remote-debugging");
 
     [RelayCommand]
     private void ReloadPets()

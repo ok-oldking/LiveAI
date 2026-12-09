@@ -33,16 +33,14 @@ public class SettingsTests : IDisposable
     {
         var settings = new AppSettings
         {
-            Language = "fr", SubtitleRows = 50, PetIdleMode = "sometimes", BrowserMode = "other",
-            BrowserProfile = "..", WindowGeometry = [1, 2, 3], AudiocppSeed = -5,
+            Language = "fr", SubtitleRows = 50, PetIdleMode = "sometimes",
+            WindowGeometry = [1, 2, 3], AudiocppSeed = -5,
         };
         settings.Normalize();
         var defaults = new AppSettings();
         Assert.Equal(defaults.Language, settings.Language);
         Assert.Equal(defaults.SubtitleRows, settings.SubtitleRows);
         Assert.Equal(defaults.PetIdleMode, settings.PetIdleMode);
-        Assert.Equal(defaults.BrowserMode, settings.BrowserMode);
-        Assert.Equal("", settings.BrowserProfile);
         Assert.Empty(settings.WindowGeometry);
         Assert.Equal(-1, settings.AudiocppSeed);
     }
@@ -112,21 +110,6 @@ public class ChatHelperTests
         Assert.InRange(english, 25, 40);
         var chinese = ChatBrowser.EstimatedReadingSeconds(new string('字', 70));
         Assert.InRange(chinese, 15, 25);
-    }
-
-    [Fact]
-    public void ReadsTheDevToolsActivePortFile()
-    {
-        var file = Path.GetTempFileName();
-        try
-        {
-            // No browser listens on port 1, so the endpoint is rejected.
-            File.WriteAllText(file, "1\n/devtools/browser/abc\n");
-            Assert.Null(BrowserDiscovery.EndpointFromActivePort(file));
-            File.WriteAllText(file, "not a port");
-            Assert.Null(BrowserDiscovery.EndpointFromActivePort(file));
-        }
-        finally { File.Delete(file); }
     }
 }
 

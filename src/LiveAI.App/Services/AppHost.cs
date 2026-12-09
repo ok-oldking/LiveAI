@@ -41,8 +41,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         var browsers = Platform.Desktop.FindBrowsers();
         var channels = browsers.Count > 0 ? browsers.Select(b => b.Channel).ToList() : ["chrome", "msedge"];
-        return new BrowserOptions(Settings.BrowserMode, Settings.BrowserHeadless, Settings.BrowserProfile,
-            Settings.DefaultProvider, channels, browsers.Select(b => b.UserDataDirectory).ToList(),
+        return new BrowserOptions(Settings.BrowserHeadless, Settings.DefaultProvider, channels,
             // Only the real settings folder inherits Live GPT's sign-ins, not a --config-dir test folder.
             ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName));
     }

@@ -6,6 +6,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 
 namespace LiveAI.App.Controls;
 
@@ -28,7 +30,10 @@ public sealed partial class ReplyView : StackPanel
     private static readonly HashSet<string> VoidTags = ["br", "hr", "img", "input", "meta", "link", "source", "wbr"];
     private static readonly HashSet<string> BlockTags =
         ["p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "pre", "blockquote",
-         "table", "thead", "tbody", "tfoot", "tr", "hr", "figure", "figcaption", "details", "summary", "dl", "dt", "dd"];
+         "table", "thead", "tbody", "tfoot", "tr", "hr", "figure", "figcaption", "details", "summary", "dl", "dt", "dd", "img"];
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    // The reply is rendered again on every update while it streams; decode each image once.
+    private static readonly Dictionary<string, Bitmap> Images = new();
 
     private string _rendered = "";
 
@@ -159,8 +164,11 @@ public sealed partial class ReplyView : StackPanel
 
     private static Control? RenderBlock(Node node)
     {
+        if (node.Attributes.GetValueOrDefault("data-live-gpt-chart") == "bar") return BarChart(node);
         switch (node.Tag)
         {
+            case "img":
+                return Picture(node);
             case "h1" or "h2" or "h3" or "h4" or "h5" or "h6":
             {
                 var size = node.Tag switch { "h1" => 21.0, "h2" => 19.0, "h3" => 17.0, _ => 15.5 };
@@ -188,6 +196,14 @@ public sealed partial class ReplyView : StackPanel
                 return List(node);
             case "table":
                 return Table(node);
+            case "div" when node.Attributes.GetValueOrDefault("class") == "live-gpt-caption":
+            {
+                var caption = Paragraph(CollectInlines(node.Children, InlineStyle.Normal));
+                caption.Foreground = QuoteBrush;
+                caption.FontSize = 12;
+                caption.LineHeight = 18;
+                return caption;
+            }
             default:
             {
                 var panel = new StackPanel { Spacing = 8 };
@@ -208,7 +224,8 @@ public sealed partial class ReplyView : StackPanel
     {
         var text = new StringBuilder();
         AppendText(node, text);
-        var language = node.Attributes.GetValueOrDefault("data-language", "");
+        var language = node.Attributes.GetValueOrDefault("data-live-gpt-language")
+                       ?? node.Attributes.GetValueOrDefault("data-language", "");
         var code = new SelectableTextBlock
         {
             Text = text.ToString().TrimEnd('\n'),
@@ -264,6 +281,8 @@ public sealed partial class ReplyView : StackPanel
                 else if (child.Tag is "thead" or "tbody" or "tfoot") FindRows(child);
         }
         FindRows(node);
+        // A table holding nothing but pictures is an image gallery: show it as a row of thumbnails.
+        if (Contains(node, "img") && TextOf(node).Length == 0) return Gallery(node);
         var columns = rows.Count == 0 ? 0 : rows.Max(r => r.Children.Count(c => c.Tag is "td" or "th"));
         var grid = new Grid();
         for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
@@ -274,13 +293,23 @@ public sealed partial class ReplyView : StackPanel
             foreach (var cell in rows[r].Children.Where(c => c.Tag is "td" or "th"))
             {
                 var header = cell.Tag == "th";
-                var text = Paragraph(CollectInlines(cell.Children, InlineStyle.Normal with { Bold = header }));
+                Control content;
+                if (Contains(cell, "img") || HasBlocks(cell))
+                {
+                    // Image galleries and stat cards arrive as tables of blocks.
+                    var stack = new StackPanel { Spacing = 4 };
+                    RenderBlocks(cell.Children, stack.Children);
+                    content = stack;
+                }
+                else content = Paragraph(CollectInlines(cell.Children, InlineStyle.Normal with { Bold = header }));
+                if (cell.Attributes.GetValueOrDefault("align") is "right" or "center" && content is TextBlock aligned)
+                    aligned.TextAlignment = cell.Attributes["align"] == "right" ? TextAlignment.Right : TextAlignment.Center;
                 var border = new Border
                 {
                     BorderBrush = RuleBrush,
                     BorderThickness = new Thickness(0, 0, 0, 1),
                     Padding = new Thickness(0, 5, 18, 5),
-                    Child = text,
+                    Child = content,
                 };
                 Grid.SetRow(border, r);
                 Grid.SetColumn(border, column++);
@@ -293,6 +322,177 @@ public sealed partial class ReplyView : StackPanel
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = grid,
         };
+    }
+
+    private static bool Contains(Node node, string tag) =>
+        node.Children.Any(child => child.Tag == tag || Contains(child, tag));
+
+    /// <summary>Block content beyond a single paragraph, such as a stat card's caption and figure.</summary>
+    private static bool HasBlocks(Node cell)
+    {
+        var blocks = cell.Children.Where(c => !c.IsText && c.IsBlock).ToList();
+        return blocks.Count > 1 || blocks.Any(b => b.Tag != "p");
+    }
+
+    private static Control Gallery(Node node)
+    {
+        var images = new List<Node>();
+        void Find(Node parent)
+        {
+            foreach (var child in parent.Children)
+                if (child.Tag == "img") images.Add(child);
+                else Find(child);
+        }
+        Find(node);
+        var panel = new WrapPanel();
+        foreach (var image in images)
+        {
+            var picture = Picture(image);
+            picture.MaxWidth = 300;
+            picture.MaxHeight = 200;
+            picture.Margin = new Thickness(0, 0, 8, 8);
+            if (picture is Panel { Children: [_, Image inner] }) { inner.MaxWidth = 300; inner.MaxHeight = 200; }
+            panel.Children.Add(picture);
+        }
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Images and charts
+
+    [GeneratedRegex(@"^data:image/(?:png|jpe?g|gif|webp|bmp);base64,(.+)$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
+    private static partial Regex RasterDataUrl();
+
+    private static Control Picture(Node node)
+    {
+        var source = node.Attributes.GetValueOrDefault("src", "");
+        var alt = node.Attributes.GetValueOrDefault("alt", "");
+        var placeholder = new TextBlock { Text = $"[{(alt.Length > 0 ? alt : "image")}]", FontStyle = FontStyle.Italic, Foreground = QuoteBrush };
+        var image = new Image { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
+        if (int.TryParse(node.Attributes.GetValueOrDefault("width"), out var width) && width > 0) image.MaxWidth = width;
+        if (int.TryParse(node.Attributes.GetValueOrDefault("height"), out var height) && height > 0) image.MaxHeight = height;
+        if (alt.Length > 0) Avalonia.Automation.AutomationProperties.SetName(image, alt);
+
+        if (Images.TryGetValue(source, out var cached)) { image.Source = cached; return image; }
+        if (RasterDataUrl().Match(source) is { Success: true } data)
+        {
+            try
+            {
+                image.Source = Remember(source, new Bitmap(new MemoryStream(Convert.FromBase64String(data.Groups[1].Value))));
+                return image;
+            }
+            catch (Exception error) when (error is FormatException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return placeholder;
+            }
+        }
+        if (Uri.TryCreate(source, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
+        {
+            var panel = new Panel();
+            panel.Children.Add(placeholder);
+            panel.Children.Add(image);
+            _ = LoadAsync(url, source, image, placeholder);
+            return panel;
+        }
+        return placeholder;
+    }
+
+    private static async Task LoadAsync(Uri url, string key, Image image, Control placeholder)
+    {
+        try
+        {
+            var bytes = await Http.GetByteArrayAsync(url);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!Images.TryGetValue(key, out var bitmap))
+                    bitmap = Remember(key, new Bitmap(new MemoryStream(bytes)));
+                image.Source = bitmap;
+                placeholder.IsVisible = false;
+            });
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or ArgumentException
+                                          or InvalidOperationException or NotSupportedException)
+        {
+            // Keep the placeholder: the image needs the site's sign-in or is gone.
+        }
+    }
+
+    private static Bitmap Remember(string key, Bitmap bitmap)
+    {
+        // Old bitmaps may still be on screen, so they are left to the collector, not disposed.
+        if (Images.Count >= 32) Images.Clear();
+        Images[key] = bitmap;
+        return bitmap;
+    }
+
+    [GeneratedRegex(@"rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?\s*\)", RegexOptions.IgnoreCase)]
+    private static partial Regex CssRgb();
+
+    private static IBrush BarBrush(string? css)
+    {
+        if (string.IsNullOrWhiteSpace(css)) return AccentBrush;
+        if (CssRgb().Match(css) is { Success: true } rgb)
+        {
+            static byte Channel(string value) => (byte)Math.Clamp(Math.Round(double.Parse(value, System.Globalization.CultureInfo.InvariantCulture)), 0, 255);
+            var alpha = rgb.Groups[4].Success
+                ? rgb.Groups[4].Value.EndsWith('%')
+                    ? double.Parse(rgb.Groups[4].Value.TrimEnd('%'), System.Globalization.CultureInfo.InvariantCulture) / 100
+                    : double.Parse(rgb.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture)
+                : 1;
+            return new SolidColorBrush(Color.FromArgb((byte)Math.Clamp(Math.Round(alpha * 255), 0, 255),
+                Channel(rgb.Groups[1].Value), Channel(rgb.Groups[2].Value), Channel(rgb.Groups[3].Value)));
+        }
+        return Color.TryParse(css.Trim(), out var color) ? new SolidColorBrush(color) : AccentBrush;
+    }
+
+    private static string TextOf(Node node)
+    {
+        var text = new StringBuilder();
+        AppendText(node, text);
+        return Whitespace().Replace(text.ToString(), " ").Trim();
+    }
+
+    /// <summary>A bar chart the page script read from the site's HTML bars.</summary>
+    private static Control BarChart(Node node)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        foreach (var child in node.Children)
+        {
+            if (child.IsText) continue;
+            if (child.Attributes.ContainsKey("data-live-gpt-chart-title"))
+                panel.Children.Add(new TextBlock { Text = TextOf(child), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+            else if (child.Attributes.ContainsKey("data-live-gpt-chart-caption"))
+                panel.Children.Add(new TextBlock { Text = TextOf(child), Foreground = QuoteBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            else if (child.Attributes.ContainsKey("data-live-gpt-bar-item"))
+            {
+                var label = child.Children.FirstOrDefault(c => c.Attributes.ContainsKey("data-live-gpt-bar-label"));
+                var value = child.Children.FirstOrDefault(c => c.Attributes.ContainsKey("data-live-gpt-bar-value"));
+                var percent = double.TryParse(child.Attributes.GetValueOrDefault("data-live-gpt-bar-percent"),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var p)
+                    ? Math.Clamp(p, 0, 100) : 0;
+
+                var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                heading.Children.Add(new TextBlock { Text = label is null ? "" : TextOf(label), TextWrapping = TextWrapping.Wrap });
+                var number = new TextBlock { Text = value is null ? "" : TextOf(value), Foreground = QuoteBrush, Margin = new Thickness(12, 0, 0, 0) };
+                Grid.SetColumn(number, 1);
+                heading.Children.Add(number);
+
+                var track = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions($"{percent.ToString(System.Globalization.CultureInfo.InvariantCulture)}*,{(100 - percent).ToString(System.Globalization.CultureInfo.InvariantCulture)}*"),
+                    Height = 8,
+                    Background = RuleBrush,
+                    ClipToBounds = true,
+                };
+                track.Children.Add(new Border { Background = BarBrush(child.Attributes.GetValueOrDefault("data-live-gpt-bar-color")), CornerRadius = new CornerRadius(4) });
+
+                var item = new StackPanel { Spacing = 3 };
+                item.Children.Add(heading);
+                item.Children.Add(new Border { CornerRadius = new CornerRadius(4), ClipToBounds = true, Child = track });
+                panel.Children.Add(item);
+            }
+        }
+        return panel;
     }
 
     // ------------------------------------------------------------------
@@ -340,7 +540,8 @@ public sealed partial class ReplyView : StackPanel
             _ => style,
         };
         foreach (var child in node.Children)
-            if (!child.IsText && child.IsBlock)
+            if (child.Tag == "img") inlines.Add(new InlineUIContainer(Picture(child)));
+            else if (!child.IsText && child.IsBlock)
             {
                 // Block content inside an inline (rare): keep its text on a new line.
                 inlines.Add(new LineBreak());

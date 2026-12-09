@@ -33,7 +33,17 @@ public sealed record ModelPickerState(
     public ModelOption? Selected => Models.FirstOrDefault(m => m.Id == SelectedModelId);
 }
 
-public sealed record Destination(string Title, string Url);
+/// <summary>A project or chat to open; a project lists its own recent chats.</summary>
+public sealed record Destination(string Title, string Url, IReadOnlyList<Destination>? Chats = null)
+{
+    public IReadOnlyList<Destination> ChatList => Chats ?? [];
+}
+
+/// <summary>One message of an open conversation, as the chat site shows it.</summary>
+public sealed record ChatMessage(string Role, string Text, string Html = "", int Images = 0)
+{
+    public bool IsUser => Role == "user";
+}
 
 public sealed record Destinations(IReadOnlyList<Destination> Projects, IReadOnlyList<Destination> Chats)
 {

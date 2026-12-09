@@ -81,15 +81,17 @@ public sealed partial class OverlayViewModel : ObservableObject
     public ObservableCollection<ChatTab> Tabs { get; } = [];
     public ObservableCollection<CaptureSource> CaptureSources { get; } = [];
     public ObservableCollection<ReplyLink> Links { get; } = [];
+    /// <summary>Earlier messages of the open conversation, above the latest prompt and reply.</summary>
+    public ObservableCollection<ChatMessage> History { get; } = [];
 
-    [ObservableProperty] private ChatTab? _selectedTab;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ChatTitle))] private ChatTab? _selectedTab;
     [ObservableProperty] private CaptureSource? _selectedCaptureSource;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private string _composerText = "";
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _statusIsError;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
     [ObservableProperty] private string _browserStatus = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation))] private string _prompt = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble))] private string _prompt = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] private string _replyActivity = "";
@@ -119,7 +121,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool IsDictating => Dictation != DictationPhase.Idle;
     public bool HasAttachments => AttachedCount > 0;
     public string AttachmentLabel => AttachedCount == 1 ? T("1 screenshot") : T("{0} screenshots", AttachedCount);
-    public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0;
+    public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
+    /// <summary>With earlier messages above, the latest prompt is also shown in its place among them.</summary>
+    public bool ShowPromptBubble => History.Count > 0 && Prompt.Length > 0;
+    /// <summary>The chat the overlay talks to, as the site titles it.</summary>
+    public string ChatTitle => SelectedTab?.Title is { Length: > 0 } title ? title : T("No chat open");
     public bool HasReplyText => ReplyText.Length > 0;
     public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
 
@@ -230,11 +236,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         browser.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
         browser.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
         browser.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
-        browser.ClearFinished += (success, message) => Post(() =>
-        {
-            if (!success) ShowError(message);
-            else ClearConversation();
-        });
+        browser.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
+        browser.HistoryLoaded += (_, _, messages) => Post(() => OnHistoryLoaded(messages));
         browser.DestinationsChanged += (tabId, destinations) => Post(() =>
         {
             if (tabId == SelectedTab?.Id) Destinations = destinations;
@@ -341,10 +344,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Browser.RequestOpenDestination(tab.Id, destination.Url);
     }
 
+    /// <summary>Open the site's start page, which begins a new chat.</summary>
     [RelayCommand]
     private void NewChat()
     {
-        if (SelectedTab is { } tab) _host.Browser.RequestClear(tab.Id);
+        if (SelectedTab is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider))
+            OpenDestination(new Destination(T("New chat"), provider.HomeUrl));
     }
 
     public void OpenSite(string providerId) => _host.Browser.OpenSite(providerId);
@@ -352,14 +357,40 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ShowBrowser() => _host.Browser.ShowBrowser();
 
-    private void ClearConversation()
+    /// <summary>
+    /// Show the conversation the chat page opened: the last prompt and reply in their usual
+    /// place, everything before them above it. A reply being written here is left alone.
+    /// </summary>
+    private void OnHistoryLoaded(IReadOnlyList<ChatMessage> messages)
     {
-        Prompt = "";
-        ReplyText = "";
-        ReplyHtml = "";
+        if (IsReplyPending) return;
+        var reply = messages.Count > 0 && !messages[^1].IsUser ? messages[^1] : null;
+        var promptIndex = reply is null ? messages.Count : messages.Count - 1;
+        var prompt = promptIndex > 0 && messages[promptIndex - 1].IsUser ? messages[promptIndex - 1] : null;
+        var earlier = prompt is null ? promptIndex : promptIndex - 1;
+
+        History.Clear();
+        foreach (var message in messages.Take(earlier)) History.Add(message);
+        Prompt = prompt?.Text ?? "";
+        ReplyText = reply?.Text ?? "";
+        ReplyHtml = reply?.Html ?? "";
         ReplyActivity = "";
         Links.Clear();
-        SetStatus(T("Started a new chat"));
+        OnPropertyChanged(nameof(HasConversation));
+        OnPropertyChanged(nameof(ShowPromptBubble));
+        HistoryChanged?.Invoke();
+        if (!IsBusy && !IsDictating && !StatusIsError) SetStatus("");
+    }
+
+    /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
+    public event Action? HistoryChanged;
+
+    /// <summary>Keep the finished exchange visible above the next one.</summary>
+    private void ArchiveCurrentExchange()
+    {
+        if (Prompt.Length > 0) History.Add(new ChatMessage("user", Prompt));
+        if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
+        OnPropertyChanged(nameof(ShowPromptBubble));
     }
 
     // ------------------------------------------------------------------
@@ -409,10 +440,25 @@ public sealed partial class OverlayViewModel : ObservableObject
         SelectedTab is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider)
         && provider.Capabilities.HasFlag(capability);
 
+    /// <summary>
+    /// Capture without LiveAI's own windows in the picture. They are hidden from capture only
+    /// for this moment, so other tools (screenshots, recording, screen sharing) still see them.
+    /// </summary>
     private async Task<byte[]?> CaptureAsync(CaptureSource source)
     {
         var cursor = Settings.CaptureCursor;
-        return await Task.Run(() => _host.Platform.Capture.CaptureWebp(source, cursor));
+        var own = OwnWindows();
+        foreach (var window in own) _host.Platform.Desktop.ExcludeFromCapture(window, true);
+        try
+        {
+            // The compositor applies the exclusion on its next frame.
+            await Task.Delay(50);
+            return await Task.Run(() => _host.Platform.Capture.CaptureWebp(source, cursor));
+        }
+        finally
+        {
+            foreach (var window in own) _host.Platform.Desktop.ExcludeFromCapture(window, false);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -706,6 +752,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
+        ArchiveCurrentExchange();
         Prompt = text;
         ReplyText = "";
         ReplyHtml = "";

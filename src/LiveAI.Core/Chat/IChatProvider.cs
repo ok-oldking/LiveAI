@@ -47,6 +47,10 @@ public interface IChatProvider
 
     Task<Destinations> ListDestinationsAsync(IPage page);
     Task OpenDestinationAsync(IPage page, string url);
+    /// <summary>Whether the address is an existing conversation (rather than a new chat or a project page).</summary>
+    bool IsConversationUrl(string url);
+    /// <summary>The messages of the open conversation, oldest first; empty when there are none (yet).</summary>
+    Task<IReadOnlyList<ChatMessage>> ReadHistoryAsync(IPage page);
     Task<ModelPickerState> ListModelOptionsAsync(IPage page);
     Task<ModelPickerState> SelectModelAsync(IPage page, string modelId, string thinkingId);
 }
