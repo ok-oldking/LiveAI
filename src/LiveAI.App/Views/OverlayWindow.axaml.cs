@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using LiveAI.App.Services;
 using LiveAI.App.ViewModels;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Diagnostics;
 using static LiveAI.Core.Localization.Localizer;
 
 namespace LiveAI.App.Views;
@@ -20,6 +21,7 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _geometryTimer;
     private readonly DispatcherTimer _viewTimer;
     private (int X, int Y)? _lastCursor;
+    private nint _lastForeground;
     private DateTime _attentionUntil;
     private double _contentWidth;
     private bool _placed;
@@ -52,7 +54,9 @@ public partial class OverlayWindow : Window
         vm.RevealRequested += Reveal;
         vm.HistoryChanged += () => Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         vm.AutoHideRequested += ScheduleAutoHide;
-        vm.RestoreFocusRequested += () => _host.Platform.Desktop.RestoreForegroundWindow();
+        // Give focus back to the app the user typed from, but only if the overlay still has it:
+        // a send can take seconds, and the user may have switched windows meanwhile.
+        vm.RestoreFocusRequested += () => { if (IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(OverlayViewModel.ModelState)) BuildModelMenu();
@@ -202,9 +206,20 @@ public partial class OverlayWindow : Window
         var now = DateTime.UtcNow;
         if (_vm.NeedsAttention) _attentionUntil = now + AttentionLinger;
         var attention = now < _attentionUntil;
+        // Another app became active (Alt+Tab, a taskbar click): the overlay stays on top of
+        // everything, so the full view must not cover the window the user switched to.
+        var foreground = _host.Platform.Desktop.ForegroundWindow();
+        var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
+        _lastForeground = foreground;
 
         if (_vm.IsExpanded)
         {
+            if (switchedAway)
+            {
+                Log.Info("Another window became active; leaving the full view");
+                SetView(expanded: false, content: attention);
+                return;
+            }
             if (KeepFullView() || (cursor is { } c && Inflated(ScreenRect(this), 0.05).Contains(new PixelPoint(c.Item1, c.Item2))))
                 return;
             SetView(expanded: false, content: attention);

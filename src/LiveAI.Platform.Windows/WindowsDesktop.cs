@@ -25,6 +25,8 @@ public sealed class WindowsDesktop : IDesktopIntegration
         if (_rememberedWindow != 0 && Native.IsWindow(_rememberedWindow)) Native.SetForegroundWindow(_rememberedWindow);
     }
 
+    public nint ForegroundWindow() => Native.GetForegroundWindow();
+
     public void SetNoActivate(nint window, bool enabled)
     {
         var style = (long)Native.GetWindowLongPtr(window, Native.GWL_EXSTYLE);
