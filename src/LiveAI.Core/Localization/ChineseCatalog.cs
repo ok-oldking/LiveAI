@@ -175,6 +175,7 @@ public static class ChineseCatalog
 
         // Messages from the browser and voice services
         ["Starting the browser…"] = "正在启动浏览器…",
+        ["Importing sign-ins from Live GPT…"] = "正在从 Live GPT 导入登录信息…",
         ["No browser channel is available"] = "没有可用的浏览器",
         ["Remote debugging is not enabled in your browser"] = "你的浏览器没有开启远程调试",
         ["Connecting to your browser…"] = "正在连接你的浏览器…",

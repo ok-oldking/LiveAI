@@ -16,7 +16,9 @@ public sealed record BrowserOptions(
     /// <summary>Playwright channels to try in order, e.g. "chrome", "msedge".</summary>
     IReadOnlyList<string> Channels,
     /// <summary>User data folders of installed browsers, for "existing" mode.</summary>
-    IReadOnlyList<string> ExistingUserDataDirectories);
+    IReadOnlyList<string> ExistingUserDataDirectories,
+    /// <summary>Copy the Python app's signed-in profile when LiveAI's own was never used.</summary>
+    bool ImportLegacyProfile = false);
 
 /// <summary>
 /// Owns the browser connection and runs every page operation on one worker loop, as the
@@ -85,7 +87,33 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     public bool IsConnected => _context is not null;
     public bool IsHeadless => _headlessActive;
 
-    public void Start() => _loop ??= Task.Run(RunAsync);
+    public void Start()
+    {
+        _loop ??= Task.Run(RunAsync);
+        _watchdog ??= new Timer(_ => ReportSlowStep(), null, 5_000, 5_000);
+    }
+
+    // The worker runs one Playwright call at a time; a call that never returns stalls every
+    // chat operation, so name the step that is taking long in the log.
+    private Timer? _watchdog;
+    private volatile string _step = "idle";
+    private long _stepSince = Environment.TickCount64;
+    private string? _reportedStep;
+
+    private void Step(string name)
+    {
+        _step = name;
+        Interlocked.Exchange(ref _stepSince, Environment.TickCount64);
+    }
+
+    private void ReportSlowStep()
+    {
+        var step = _step;
+        var seconds = (Environment.TickCount64 - Interlocked.Read(ref _stepSince)) / 1000;
+        if (step == "idle" || seconds < 15 || _reportedStep == step + Interlocked.Read(ref _stepSince)) return;
+        _reportedStep = step + Interlocked.Read(ref _stepSince);
+        Log.Warning($"Browser worker has spent {seconds} s in: {step}");
+    }
 
     /// <summary>Apply new options; the browser reconnects when the mode or profile changed.</summary>
     public void Reconfigure(BrowserOptions options)
@@ -150,25 +178,31 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                 if (_reconnectRequested || (_context is null && !token.IsCancellationRequested))
                 {
                     _reconnectRequested = false;
+                    Step("connect");
                     await DisconnectAsync();
                     await ConnectAsync(token);
                     lastTabRefresh = 0;
                 }
                 if (_context is not null && Environment.TickCount64 - lastTabRefresh > 1_500)
                 {
+                    Step("refresh tabs");
                     await RefreshTabsAsync();
                     lastTabRefresh = Environment.TickCount64;
                 }
                 while (_requests.TryDequeue(out var request) && !token.IsCancellationRequested)
                 {
+                    Step("request");
                     try { await request(); }
                     catch (Exception error) when (error is PlaywrightException or InvalidOperationException or TimeoutException)
                     {
                         Log.Error("Browser request failed", error);
                     }
                 }
+                Step("send");
                 await ProcessPendingSendAsync();
+                Step("poll reply");
                 await PollActiveResponseAsync();
+                Step("poll Read aloud");
                 await PollActiveReadingAsync();
             }
             catch (PlaywrightException error) when (!token.IsCancellationRequested)
@@ -182,6 +216,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                 Log.Error("Browser worker error", error);
             }
 
+            Step("idle");
             var busy = _activeResponse is not null || _activeReading is not null || _pendingSend is not null;
             var delay = _context is null ? 3_000 : busy ? 250 : 750;
             try { await _wake.WaitAsync(delay, token); }
@@ -224,6 +259,11 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         var provider = _providers.GetValueOrDefault(_options.DefaultProviderId) ?? _providers[ChatProviders.DefaultId];
         var headless = _options.Headless && !_forceVisible && provider.Capabilities.HasFlag(Capability.Headless);
         var userData = AppPaths.BrowserProfileDirectory;
+        if (_options.ImportLegacyProfile)
+        {
+            SetStatus("Importing sign-ins from Live GPT…");
+            await Task.Run(() => BrowserProfileImport.ImportIfNew(AppPaths.LegacyBrowserProfileDirectory, userData));
+        }
         Directory.CreateDirectory(userData);
         var args = new List<string> { "--disable-blink-features=AutomationControlled", "--hide-crash-restore-bubble" };
         if (_options.ProfileName.Length > 0) args.Add($"--profile-directory={_options.ProfileName}");
@@ -333,6 +373,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _stop.Cancel();
+        _watchdog?.Dispose();
         _wake.Release();
         if (_loop is not null)
         {
@@ -370,6 +411,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         foreach (var page in Pages())
         {
             string title;
+            Step($"refresh tabs: title of {page.Url}");
             try { title = await page.TitleAsync(); }
             catch (PlaywrightException) { continue; }
             var providerId = ChatProviders.IdForUrl(page.Url) ?? ChatProviders.DefaultId;
@@ -715,11 +757,14 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         var page = FindPage(pending.TabId);
         if (page is null) { _pendingSend = null; SendFinished?.Invoke(false, pending.Text, "Selected chat window is no longer available"); return; }
         var provider = ProviderFor(page);
+        Step("send: usage limit check");
         var usage = await provider.UsageLimitMessageAsync(page);
         if (usage.Length > 0) { _pendingSend = null; SendFinished?.Invoke(false, pending.Text, usage); return; }
+        Step("send: dismiss popups");
         await provider.DismissBlockingPopupAsync(page);
         _activeResponse = null; // A new prompt supersedes tracking of the prior reply.
 
+        Step("send: check for a reply in progress");
         if (await provider.IsGeneratingAsync(page))
         {
             // Interrupt the reply still being written; click again if the site ignored it.
@@ -756,7 +801,9 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         string? markerBefore;
         try
         {
+            Step("send: read the last turn");
             markerBefore = await provider.TurnMarkerAsync(page);
+            Step("send: type and submit");
             await provider.SendAsync(page, pending.Text, screenshot, pending.PreserveAttachments, _stop.Token);
         }
         catch (UsageLimitException error)
@@ -772,10 +819,11 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                 return;
             }
             Log.Error($"Unable to send text to chat url={page.Url} headless={_headlessActive}", error);
-            if (_headlessActive && await provider.IsLoggedInAsync(page) != true)
+            // A signed-out page has a different message box, so the send times out; say why.
+            var loggedIn = await provider.IsLoggedInAsync(page);
+            if (loggedIn == false || _headlessActive && loggedIn != true)
             {
-                _forceVisible = true;
-                _reconnectRequested = true;
+                if (_headlessActive) { _forceVisible = true; _reconnectRequested = true; }
                 SendFinished?.Invoke(false, pending.Text, $"Sign in to {provider.DisplayName} in the browser window");
                 return;
             }

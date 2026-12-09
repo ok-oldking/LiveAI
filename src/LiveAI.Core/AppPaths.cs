@@ -15,6 +15,9 @@ public static class AppPaths
     /// <summary>The Python app's settings, imported once on first start.</summary>
     public static string LegacyConfigFile => Path.Combine(DefaultConfigDirectory("Live GPT"), "config.json");
 
+    /// <summary>The Python app's browser profile, copied once so sign-ins carry over.</summary>
+    public static string LegacyBrowserProfileDirectory => Path.Combine(DefaultConfigDirectory("Live GPT"), "Browser Profile");
+
     /// <summary>Pets shipped beside the executable.</summary>
     public static string BundledPetsDirectory => Path.Combine(AppContext.BaseDirectory, "pets");
 

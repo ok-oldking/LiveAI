@@ -17,7 +17,9 @@ and is organised so macOS and Linux can be added without touching the chat logic
 
 On first start the settings window opens on **Chat and browser**: show the browser, sign in to
 ChatGPT or Gemini once, and you are set. Settings from the Python app
-(`%APPDATA%\Live GPT\config.json`) are imported automatically on first start.
+(`%APPDATA%\Live GPT\config.json`) and its browser profile, with your ChatGPT and Gemini
+sign-ins, are imported automatically on first start (close Live GPT first so its browser profile
+is not in use).
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).

@@ -295,11 +295,20 @@ public sealed class AudioCppSpeechServer : IDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
+            var gpuIndex = Settings.GpuIndex;
             if (backend == "cuda")
             {
+                // A saved GPU can disappear (an external GPU unplugged); the server then sees no
+                // device and exits, so use the first GPU instead.
+                var gpus = AudioCppInstallation.NvidiaGpus();
+                if (gpus.Count > 0 && gpus.All(g => g.Index != gpuIndex))
+                {
+                    Log.Warning($"NVIDIA GPU {gpuIndex} is not present; using GPU {gpus[0].Index} ({gpus[0].Name})");
+                    gpuIndex = gpus[0].Index;
+                }
                 // Number GPUs like nvidia-smi and show the server only the chosen one.
                 start.Environment["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID";
-                start.Environment["CUDA_VISIBLE_DEVICES"] = Settings.GpuIndex.ToString();
+                start.Environment["CUDA_VISIBLE_DEVICES"] = gpuIndex.ToString();
             }
             lock (_serverOutput) _serverOutput.Clear();
             Log.Info($"Starting audio.cpp server {server} with {model.Path}");
@@ -317,6 +326,7 @@ public sealed class AudioCppSpeechServer : IDisposable
                 ct.ThrowIfCancellationRequested();
                 if (_process.HasExited)
                 {
+                    _process.WaitForExit(); // flush the redirected output first
                     var error = ServerError($"audio.cpp server exited with code {_process.ExitCode}");
                     Stop();
                     throw new InvalidOperationException(error);
@@ -337,7 +347,7 @@ public sealed class AudioCppSpeechServer : IDisposable
                 SampleRate = Wav.Decode(wav).SampleRate;
             }
             Device = backend == "cuda"
-                ? AudioCppInstallation.NvidiaGpus().FirstOrDefault(g => g.Index == Settings.GpuIndex).Name ?? "CUDA"
+                ? AudioCppInstallation.NvidiaGpus().FirstOrDefault(g => g.Index == gpuIndex).Name ?? "CUDA"
                 : backend.ToUpperInvariant();
             Log.Info($"audio.cpp server is ready on {Device} at {SampleRate} Hz");
         }
@@ -358,7 +368,9 @@ public sealed class AudioCppSpeechServer : IDisposable
     {
         lock (_serverOutput)
         {
-            var tail = _serverOutput.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)).TakeLast(3).ToList();
+            var errors = _serverOutput.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)
+                                                  || l.Contains("failed", StringComparison.OrdinalIgnoreCase)).TakeLast(3).ToList();
+            var tail = errors.Count > 0 ? errors : _serverOutput.TakeLast(2).ToList();
             return tail.Count > 0 ? $"{message}: {string.Join(" | ", tail)}" : message;
         }
     }

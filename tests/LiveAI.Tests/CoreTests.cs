@@ -129,3 +129,38 @@ public class ChatHelperTests
         finally { File.Delete(file); }
     }
 }
+
+public class BrowserProfileImportTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("liveai-profile-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Fact]
+    public void CopiesSignInsButNotCachesOrLocks()
+    {
+        var legacy = Path.Combine(_folder, "legacy");
+        Directory.CreateDirectory(Path.Combine(legacy, "Default", "Network"));
+        Directory.CreateDirectory(Path.Combine(legacy, "Default", "Cache"));
+        File.WriteAllText(Path.Combine(legacy, "Local State"), "{}");
+        File.WriteAllText(Path.Combine(legacy, "Default", "Network", "Cookies"), "cookies");
+        File.WriteAllText(Path.Combine(legacy, "Default", "Cache", "data_0"), "cache");
+        File.WriteAllText(Path.Combine(legacy, "SingletonLock"), "");
+        var target = Path.Combine(_folder, "new");
+
+        Assert.True(BrowserProfileImport.ImportIfNew(legacy, target));
+        Assert.True(File.Exists(Path.Combine(target, "Local State")));
+        Assert.Equal("cookies", File.ReadAllText(Path.Combine(target, "Default", "Network", "Cookies")));
+        Assert.False(Directory.Exists(Path.Combine(target, "Default", "Cache")));
+        Assert.False(File.Exists(Path.Combine(target, "SingletonLock")));
+
+        // A profile LiveAI has already used is never overwritten.
+        File.WriteAllText(Path.Combine(target, "Default", "Network", "Cookies"), "mine");
+        Assert.False(BrowserProfileImport.ImportIfNew(legacy, target));
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(target, "Default", "Network", "Cookies")));
+    }
+
+    [Fact]
+    public void SkipsWhenThereIsNothingToImport() =>
+        Assert.False(BrowserProfileImport.ImportIfNew(Path.Combine(_folder, "missing"), Path.Combine(_folder, "new")));
+}
