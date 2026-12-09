@@ -26,6 +26,17 @@ public static class Snapshots
                 Localizer.Instance.SetLanguage(language);
                 await Settle();
                 Save(overlay, Path.Combine(folder, $"overlay-{language}.png"));
+                if (language == "en")
+                {
+                    if (await overlay.OpenChatsMenuAsync() is { } menu) Save(menu, Path.Combine(folder, "overlay-chats-menu-en.png"));
+                    overlay.CloseChatsMenu();
+                    var dialog = new CloseChoiceWindow { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
+                    dialog.Position = new PixelPoint(-30000, -30000);
+                    dialog.Show();
+                    await Settle();
+                    Save(dialog, Path.Combine(folder, "close-dialog-en.png"));
+                    dialog.Close();
+                }
                 var settings = openSettings();
                 settings.Position = new PixelPoint(-30000, -30000);
                 foreach (var page in Pages)
@@ -51,12 +62,13 @@ public static class Snapshots
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
 
-    private static void Save(Window window, string path)
+    private static void Save(Visual visual, string path)
     {
         // One image pixel per device-independent pixel keeps the files small and easy to compare.
-        var size = new PixelSize((int)Math.Ceiling(window.Bounds.Width), (int)Math.Ceiling(window.Bounds.Height));
+        var size = new PixelSize((int)Math.Ceiling(visual.Bounds.Width), (int)Math.Ceiling(visual.Bounds.Height));
+        if (size.Width <= 0 || size.Height <= 0) return;
         using var bitmap = new RenderTargetBitmap(size, new Vector(96, 96));
-        bitmap.Render(window);
+        bitmap.Render(visual);
 #pragma warning disable CS0618 // The replacement overload needs encoder options we do not use.
         bitmap.Save(path);
 #pragma warning restore CS0618

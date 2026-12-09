@@ -83,8 +83,6 @@ public static class ChineseCatalog
         ["Start LiveAI in the tray when you sign in."] = "登录 Windows 时在托盘中启动 LiveAI。",
         ["Hide when idle"] = "空闲时隐藏",
         ["The overlay disappears after a reply and comes back when you use a shortcut."] = "回复结束后悬浮窗自动隐藏，使用快捷键时重新出现。",
-        ["Reply lines"] = "回复行数",
-        ["How many lines of the reply show before it scrolls."] = "回复超过多少行后开始滚动。",
         ["Shortcuts"] = "快捷键",
         ["Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Alt, works well because games rarely use it."] =
             "快捷键在所有程序和游戏中都有效。点击某个快捷键，再按下新按键。单独的修饰键（如右 Alt）很合适，因为游戏很少用到。",
@@ -224,5 +222,6 @@ public static class ChineseCatalog
         ["Packing the latest day's logs…"] = "正在打包最近一天的日志…",
         ["Exported {0} ({1:F2} MB)"] = "已导出 {0}（{1:F2} MB）",
         ["Could not export the logs: {0}"] = "无法导出日志：{0}",
+        ["Drag to resize; double-click to fit the reply"] = "拖动调整大小；双击恢复为适应回复",
     };
 }

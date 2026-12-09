@@ -63,7 +63,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
-            OnPropertyChanged(nameof(SubtitleHeight));
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
@@ -114,11 +113,16 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer))] private bool _isExpanded;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView))] private bool _isContentVisible = true;
     [ObservableProperty] private double _replyMaxHeight = 520;
+    /// <summary>The full view's conversation height chosen with the top edge; NaN fits the content.</summary>
+    [ObservableProperty] private double _replyHeight = double.NaN;
 
     public bool IsSmallView => IsContentVisible && !IsExpanded;
     public bool ShowComposer => IsExpanded || IsDictating;
     public const double SubtitleLineHeight = 22;
-    public double SubtitleHeight => Math.Clamp(Settings.SubtitleRows, 2, 10) * SubtitleLineHeight;
+    /// <summary>The small view shows three rows of the reply, as many as fit beside the pet.</summary>
+    public const int SubtitleRows = 3;
+    // A little extra so the third row is never cut by rounding.
+    public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
     /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
     public bool NeedsAttention => IsBusy || IsDictating || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
@@ -145,7 +149,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         DictationPhase.Listening => T("Listening… release to send"),
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
-        _ => T("Ask anything · hold {0} to talk", Settings.HotkeyHold),
+        _ => T("Ask anything · hold {0} to talk", Settings.HotkeyHoldWithoutScreenshot),
     };
 
     /// <summary>Show the overlay (auto-hide mode); the view decides how.</summary>
@@ -288,10 +292,18 @@ public sealed partial class OverlayViewModel : ObservableObject
                 ?? Tabs.FirstOrDefault();
         }
         finally { _updatingTabs = false; }
+        RememberOpenChat();
         if (SelectedTab?.Id != _lastSelectedTabId) OnTabSelected(SelectedTab);
     }
 
     private string? _lastSelectedTabId;
+
+    /// <summary>Remember the open chat, however it was opened, so the next start reopens it.</summary>
+    private void RememberOpenChat()
+    {
+        if (SelectedTab is not { } tab || !ChatProviders.IsSupported(tab.Url) || tab.Url == Settings.ChatDestination) return;
+        _host.Store.Update(s => { s.ChatDestination = tab.Url; s.ChatDestinationTitle = tab.Title; });
+    }
 
     partial void OnSelectedTabChanged(ChatTab? value)
     {
@@ -444,6 +456,17 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Native handles of LiveAI's own windows, set by the views.</summary>
     public Func<IReadOnlySet<nint>> OwnWindows { get; set; } = () => new HashSet<nint>();
 
+    /// <summary>
+    /// The screenshot shortcut always sends a screenshot: with "No screenshot" picked (or nothing),
+    /// it switches the picker to the whole screen.
+    /// </summary>
+    private void SelectWholeScreenIfNone()
+    {
+        if (ScreenshotSource is not null) return;
+        if (CaptureSources.Count <= 1) RefreshCaptureSources();
+        if (CaptureSources.FirstOrDefault(s => s.Kind == CaptureKind.Display) is { } screen) SelectedCaptureSource = screen;
+    }
+
     private CaptureSource? ScreenshotSource =>
         SelectedCaptureSource is { Key: not NoScreenshotKey } source ? source : null;
 
@@ -527,6 +550,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
         _includeScreenshot = includeScreenshot;
+        if (includeScreenshot) SelectWholeScreenIfNone();
         _dictationHeld = true;
         _clickDictation = false;
         _pressedAt = DateTime.UtcNow - initialHeld;
@@ -857,6 +881,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         SelectedTab = Tabs[0];
         _updatingTabs = false;
         ModelLabel = "GPT-5 · Thinking";
+        Destinations = new Destinations(
+            [new Destination("Game guides", "https://chatgpt.com/g/demo/project",
+                [new Destination("Boss phase two", "https://chatgpt.com/g/demo/c/1")])],
+            [new Destination("Boss strategy", "https://chatgpt.com/c/demo"),
+             new Destination("Build planner", "https://chatgpt.com/c/demo-2")]);
         Prompt = "How do I beat this boss? It keeps one-shotting me in the second phase.";
         ReplyHtml = "<p>In phase two the boss telegraphs its <strong>one-shot slam</strong> by raising both arms for about a second.</p>"
             + "<ol><li><strong>Dodge late</strong>: roll <em>toward</em> the boss just as the arms come down.</li>"

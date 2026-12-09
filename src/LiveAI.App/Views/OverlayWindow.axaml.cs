@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LiveAI.App.Services;
 using LiveAI.App.ViewModels;
 using LiveAI.Core.Chat;
@@ -22,7 +23,9 @@ public partial class OverlayWindow : Window
     private DateTime _attentionUntil;
     private double _contentWidth;
     private bool _placed;
-    private (int ScreenX, double Width)? _resizeStart;
+    /// <summary>A grip drag: where it started, and the width and conversation height then.</summary>
+    private sealed record ResizeDrag(PixelPoint Start, double Width, double Height, bool Horizontal, bool Vertical);
+    private ResizeDrag? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
     private readonly MenuFlyout ChatsMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
@@ -64,23 +67,12 @@ public partial class OverlayWindow : Window
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.KeyDown += OnInputKeyDown;
-        // The window is not resizable by the system (that would also let the height be dragged and
-        // stop it sizing to its content), so the grip sets the width itself.
-        ResizeGrip.PointerPressed += (_, e) =>
-        {
-            if (_vm.IsLocked || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-            _resizeStart = (this.PointToScreen(e.GetPosition(this)).X, Bounds.Width);
-            e.Pointer.Capture(ResizeGrip);
-            e.Handled = true;
-        };
-        ResizeGrip.PointerMoved += (_, e) =>
-        {
-            if (_resizeStart is not { } start) return;
-            var x = this.PointToScreen(e.GetPosition(this)).X;
-            Width = Math.Clamp(start.Width + (x - start.ScreenX) / DesktopScaling, MinWidth, MaxWidth);
-        };
-        ResizeGrip.PointerReleased += (_, e) => EndResize(e.Pointer);
-        ResizeGrip.PointerCaptureLost += (_, _) => { if (_resizeStart is not null) { _resizeStart = null; _geometryTimer.Start(); } };
+        // The window is not resizable by the system (that would stop it sizing to its content),
+        // so the grips resize it themselves: the right edge sets the width, the top edge the
+        // conversation's height (growing upward), the top-right corner both.
+        WireResizeGrip(ResizeGrip, horizontal: true, vertical: false);
+        WireResizeGrip(TopGrip, horizontal: false, vertical: true);
+        WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
         ModelButton.Flyout = ModelMenu;
         ChatsButton.Flyout = ChatsMenu;
@@ -99,6 +91,17 @@ public partial class OverlayWindow : Window
         BuildChatsMenu();
         UpdateKeycaps();
     }
+
+    /// <summary>Open the chats menu and return what draws it, for snapshots.</summary>
+    public async Task<Control?> OpenChatsMenuAsync()
+    {
+        ChatsMenu.ShowAt(ChatsButton);
+        await Task.Delay(400);
+        return ChatsButton.GetVisualDescendants().OfType<MenuFlyoutPresenter>().FirstOrDefault()
+               ?? ChatsMenu.Items.OfType<MenuItem>().FirstOrDefault()?.FindAncestorOfType<MenuFlyoutPresenter>();
+    }
+
+    public void CloseChatsMenu() => ChatsMenu.Hide();
 
     /// <summary>Skip restoring the saved position (used when rendering snapshots off-screen).</summary>
     public bool KeepPosition { get; set; }
@@ -240,7 +243,13 @@ public partial class OverlayWindow : Window
             MinWidth = 520;
             Width = Math.Clamp(_contentWidth > 0 ? _contentWidth : 700, MinWidth, MaxWidth);
         }
-        if (expanded) _vm.ReplyMaxHeight = FullReplyMaxHeight();
+        if (expanded)
+        {
+            _vm.ReplyMaxHeight = FullReplyMaxHeight();
+            // A height chosen with the top edge, else fit the conversation.
+            var chosen = _host?.Settings.ExpandedReplyHeight ?? 0;
+            _vm.ReplyHeight = chosen > 0 ? Math.Min(chosen, _vm.ReplyMaxHeight) : double.NaN;
+        }
         _vm.IsContentVisible = content;
         _vm.IsExpanded = expanded;
         Pet.Opacity = expanded ? 0 : 1;
@@ -297,11 +306,45 @@ public partial class OverlayWindow : Window
         return new PixelRect(rect.X - dx, rect.Y - dy, rect.Width + 2 * dx, rect.Height + 2 * dy);
     }
 
-    private void EndResize(IPointer pointer)
+    private void WireResizeGrip(Control grip, bool horizontal, bool vertical)
     {
-        if (_resizeStart is null) return;
+        grip.PointerPressed += (_, e) =>
+        {
+            if (_vm.IsLocked || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            // Double-click the top edge to let the conversation fit its content again.
+            if (vertical && e.ClickCount == 2)
+            {
+                _host.Store.Update(s => s.ExpandedReplyHeight = 0);
+                _vm.ReplyHeight = double.NaN;
+                e.Handled = true;
+                return;
+            }
+            _resizeStart = new ResizeDrag(this.PointToScreen(e.GetPosition(this)), Bounds.Width,
+                FullView.Bounds.Height, horizontal, vertical);
+            e.Pointer.Capture(grip);
+            e.Handled = true;
+        };
+        grip.PointerMoved += (_, e) =>
+        {
+            if (_resizeStart is not { } drag) return;
+            var at = this.PointToScreen(e.GetPosition(this));
+            if (drag.Horizontal)
+                Width = Math.Clamp(drag.Width + (at.X - drag.Start.X) / DesktopScaling, MinWidth, MaxWidth);
+            if (drag.Vertical)
+                // Dragging up makes it taller; the bottom edge stays where it is.
+                _vm.ReplyHeight = Math.Clamp(drag.Height - (at.Y - drag.Start.Y) / DesktopScaling, 80, FullReplyMaxHeight());
+        };
+        grip.PointerReleased += (_, e) => EndResize(e.Pointer);
+        grip.PointerCaptureLost += (_, _) => EndResize(null);
+    }
+
+    private void EndResize(IPointer? pointer)
+    {
+        if (_resizeStart is not { } drag) return;
         _resizeStart = null;
-        pointer.Capture(null);
+        pointer?.Capture(null);
+        if (drag.Vertical && !double.IsNaN(_vm.ReplyHeight))
+            _host.Store.Update(s => s.ExpandedReplyHeight = (int)Math.Round(_vm.ReplyHeight));
         _geometryTimer.Start();
     }
 

@@ -23,7 +23,6 @@ public class SettingsTests : IDisposable
         var settings = new SettingsStore(path).Settings;
         Assert.Equal("F8", settings.HotkeyHold);
         Assert.False(settings.CaptureCursor);
-        Assert.Equal(6, settings.SubtitleRows);
         Assert.Equal("high", settings.ChatModels["chatgpt"].ThinkingId);
         Assert.Equal(42, settings.AudiocppSeed);
     }
@@ -33,13 +32,12 @@ public class SettingsTests : IDisposable
     {
         var settings = new AppSettings
         {
-            Language = "fr", SubtitleRows = 50, PetIdleMode = "sometimes",
+            Language = "fr", PetIdleMode = "sometimes",
             WindowGeometry = [1, 2, 3], AudiocppSeed = -5,
         };
         settings.Normalize();
         var defaults = new AppSettings();
         Assert.Equal(defaults.Language, settings.Language);
-        Assert.Equal(defaults.SubtitleRows, settings.SubtitleRows);
         Assert.Equal(defaults.PetIdleMode, settings.PetIdleMode);
         Assert.Empty(settings.WindowGeometry);
         Assert.Equal(-1, settings.AudiocppSeed);

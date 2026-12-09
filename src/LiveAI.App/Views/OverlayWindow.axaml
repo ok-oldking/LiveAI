@@ -20,7 +20,45 @@
         FontSize="14"
         Foreground="{StaticResource TextBrush}">
 
+  <!-- Menus (chats, models) and dropdowns opened from the overlay look like the overlay itself. -->
+  <Window.Resources>
+    <LinearGradientBrush x:Key="MenuFlyoutPresenterBackground" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Offset="0" Color="#F7111C42" />
+      <GradientStop Offset="1" Color="#F7070E26" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#405A78B4" />
+    <SolidColorBrush x:Key="MenuFlyoutItemBackground" Color="Transparent" />
+    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#33466CB4" />
+    <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#4D466CB4" />
+    <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#F2F5FF" />
+    <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="MenuFlyoutItemForegroundDisabled" Color="#7F93A3C8" />
+    <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForeground" Color="#93A3C8" />
+    <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundPointerOver" Color="#F2F5FF" />
+    <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundSubMenuOpened" Color="#4CC9F0" />
+    <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+  </Window.Resources>
+
   <Window.Styles>
+    <Style Selector="MenuFlyoutPresenter">
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="4,6" />
+    </Style>
+    <Style Selector="MenuItem">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <!-- Section headings (disabled items) read as captions. -->
+    <Style Selector="MenuItem:disabled">
+      <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="MenuItem:checked PathIcon, MenuItem PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="MenuFlyoutPresenter Separator, MenuItem Separator">
+      <Setter Property="Background" Value="#265A78B4" />
+    </Style>
     <Style Selector="Border#Panel">
       <Setter Property="Background">
         <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
@@ -168,7 +206,7 @@
         </StackPanel>
 
         <!-- Full view: the conversation. -->
-        <Panel Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}">
+        <Panel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}" Height="{Binding ReplyHeight}">
           <StackPanel Spacing="8" IsVisible="{Binding !HasConversation}" Margin="2,4,2,6">
             <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}" />
             <WrapPanel Orientation="Horizontal">
@@ -307,6 +345,12 @@
       </Grid>
     </Border>
     <!-- Drag the right edge to change the width. -->
+    <!-- Drag the top edge to make the conversation taller (double-click to fit it again), the corner for both. -->
+    <Border x:Name="TopGrip" Grid.Column="1" IsVisible="{Binding IsExpanded}" Height="8" VerticalAlignment="Top" Margin="24,4,24,0"
+            Background="Transparent" Cursor="SizeNorthSouth" ToolTip.Tip="{l:Tr 'Drag to resize; double-click to fit the reply'}" />
+    <Border x:Name="CornerGrip" Grid.Column="1" IsVisible="{Binding IsExpanded}" Width="16" Height="16"
+            HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,-4,0"
+            Background="Transparent" Cursor="TopRightCorner" />
     <Border x:Name="ResizeGrip" Grid.Column="1" IsVisible="{Binding IsExpanded}" Width="8" HorizontalAlignment="Right" Margin="0,30,-4,20"
             Background="Transparent" Cursor="SizeWestEast" />
   </Grid>

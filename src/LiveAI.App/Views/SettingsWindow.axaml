@@ -145,15 +145,6 @@
                   </StackPanel>
                   <ComboBox AutomationProperties.Name="{l:Tr 'Close button'}" Grid.Column="1" Width="200" ItemsSource="{Binding CloseActions}" SelectedItem="{Binding CloseAction}" VerticalAlignment="Center" />
                 </Grid>
-                <Separator />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Reply lines'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'How many lines of the reply show before it scrolls.'}" />
-                  </StackPanel>
-                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Reply lines'}" Grid.Column="1" Width="130" Minimum="2" Maximum="10" Increment="1" FormatString="0"
-                                 Value="{Binding SubtitleRows}" VerticalAlignment="Center" />
-                </Grid>
               </StackPanel>
             </Border>
           </StackPanel>

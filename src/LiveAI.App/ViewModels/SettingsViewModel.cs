@@ -82,7 +82,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private Choice? _language;
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _autoHide;
-    [ObservableProperty] private int _subtitleRows;
 
     [ObservableProperty] private string _hotkeyHold = "";
     [ObservableProperty] private string _hotkeyHoldWithoutScreenshot = "";
@@ -121,7 +120,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
-        SubtitleRows = S.SubtitleRows;
         HotkeyHold = S.HotkeyHold;
         HotkeyHoldWithoutScreenshot = S.HotkeyHoldWithoutScreenshot;
         HotkeyAddScreenshot = S.HotkeyAddScreenshot;
@@ -197,7 +195,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
     partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }
-    partial void OnSubtitleRowsChanged(int value) => Save(s => s.SubtitleRows = value);
     partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
     partial void OnHotkeyAddScreenshotChanged(string value) => Save(s => s.HotkeyAddScreenshot = value);

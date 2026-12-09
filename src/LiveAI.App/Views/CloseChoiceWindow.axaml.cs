@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 
 namespace LiveAI.App.Views;
 
@@ -14,5 +16,13 @@ public partial class CloseChoiceWindow : Window
         HideButton.Click += (_, _) => Close(new CloseChoice("hide", Remember.IsChecked == true));
         QuitButton.Click += (_, _) => Close(new CloseChoice("quit", Remember.IsChecked == true));
         CancelButton.Click += (_, _) => Close(null);
+        CloseButton.Click += (_, _) => Close(null);
+        // No title bar: drag the card to move it.
+        Card.PointerPressed += (_, e) =>
+        {
+            if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is null
+                && source.FindAncestorOfType<CheckBox>(includeSelf: true) is null)
+                BeginMoveDrag(e);
+        };
     }
 }

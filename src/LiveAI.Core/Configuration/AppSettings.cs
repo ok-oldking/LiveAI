@@ -40,7 +40,8 @@ public sealed class AppSettings
     public bool WindowLocked { get; set; }
     /// <summary>What the overlay's close button does: "ask", "hide" (to the tray) or "quit".</summary>
     public string CloseAction { get; set; } = "ask";
-    public int SubtitleRows { get; set; } = 4;
+    /// <summary>The full view's conversation height (DIPs) set with its top edge; 0 fits the content.</summary>
+    public int ExpandedReplyHeight { get; set; }
 
     public string PetPath { get; set; } = "";
     /// <summary>"always", "never" or "timed".</summary>
@@ -73,7 +74,7 @@ public sealed class AppSettings
         if (Language is not ("" or "en" or "zh")) Language = d.Language;
         if (PetIdleMode is not ("always" or "never" or "timed")) PetIdleMode = d.PetIdleMode;
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
-        if (SubtitleRows is < 2 or > 10) SubtitleRows = d.SubtitleRows;
+        if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;

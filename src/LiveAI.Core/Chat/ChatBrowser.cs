@@ -14,7 +14,9 @@ public sealed record BrowserOptions(
     /// <summary>Playwright channels to try in order, e.g. "chrome", "msedge".</summary>
     IReadOnlyList<string> Channels,
     /// <summary>Copy the Python app's signed-in profile when LiveAI's own was never used.</summary>
-    bool ImportLegacyProfile = false);
+    bool ImportLegacyProfile = false,
+    /// <summary>The chat to open first: the one open when LiveAI last ran.</summary>
+    string StartUrl = "");
 
 /// <summary>
 /// Owns the browser connection and runs every page operation on one worker loop, as the
@@ -320,9 +322,12 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     {
         if (_context is null || Pages().Count > 0) return;
         var provider = _providers.GetValueOrDefault(_options.DefaultProviderId) ?? _providers[ChatProviders.DefaultId];
+        // Reopen the chat that was open last time, if it is on a supported site.
+        var url = ChatProviders.IsSupported(_options.StartUrl) ? _options.StartUrl : provider.HomeUrl;
         var blank = _context.Pages.FirstOrDefault(p => p.Url is "about:blank" or "chrome://newtab/" or "edge://newtab/")
                     ?? await _context.NewPageAsync();
-        await blank.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
+        Log.Info(url == provider.HomeUrl ? $"Opening {provider.DisplayName}" : "Reopening the last chat");
+        await blank.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
     }
 
     private async Task DisconnectAsync()
