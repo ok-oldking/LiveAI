@@ -20,7 +20,6 @@ public static class ChineseCatalog
         ["and speak to send your words with a screenshot."] = "说话，松开后连同截图一起发送。",
         ["talks without a screenshot;"] = "只发送语音，不带截图；",
         ["adds one for later."] = "先添加一张截图稍后发送。",
-        ["Expand or collapse the reply"] = "展开或收起回复",
         ["Remove the added screenshots"] = "移除已添加的截图",
         ["Add a screenshot of the selected source"] = "截取所选来源并添加",
         ["What to take screenshots of"] = "截图来源",

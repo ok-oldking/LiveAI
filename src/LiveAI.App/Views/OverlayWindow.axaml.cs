@@ -17,6 +17,10 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _autoHideTimer;
     private readonly DispatcherTimer _focusTimer;
     private readonly DispatcherTimer _geometryTimer;
+    private readonly DispatcherTimer _viewTimer;
+    private (int X, int Y)? _lastCursor;
+    private DateTime _attentionUntil;
+    private double _contentWidth;
     private bool _placed;
     private (int ScreenX, double Width)? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
@@ -32,6 +36,8 @@ public partial class OverlayWindow : Window
         _focusTimer.Tick += (_, _) => _host?.Platform.Desktop.RememberForegroundWindow(OwnHandles());
         _geometryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _geometryTimer.Tick += (_, _) => { _geometryTimer.Stop(); SaveGeometry(); };
+        _viewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        _viewTimer.Tick += (_, _) => UpdateView();
     }
 
     public OverlayWindow(AppHost host, OverlayViewModel vm) : this()
@@ -50,9 +56,9 @@ public partial class OverlayWindow : Window
             if (e.PropertyName == nameof(OverlayViewModel.ModelState)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.Destinations)) BuildChatsMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
-            else if (e.PropertyName is nameof(OverlayViewModel.IsConnected) or nameof(OverlayViewModel.SelectedTab))
-                SetHeaderVisible(IsPointerOver);
+            else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) { ScrollReplyToEnd(); FollowVoice(); }
+            else if (e.PropertyName is nameof(OverlayViewModel.ReadingProgress) or nameof(OverlayViewModel.IsReading))
+                FollowVoice();
         };
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
         Header.PointerPressed += BeginDrag;
@@ -93,7 +99,6 @@ public partial class OverlayWindow : Window
         BuildModelMenu();
         BuildChatsMenu();
         UpdateKeycaps();
-        SetHeaderVisible(false);
     }
 
     /// <summary>Skip restoring the saved position (used when rendering snapshots off-screen).</summary>
@@ -120,6 +125,9 @@ public partial class OverlayWindow : Window
         }
         Dispatcher.UIThread.Post(() => Infrastructure.AccessibleNames.FromToolTips(this), DispatcherPriority.Background);
         _focusTimer.Start();
+        // Snapshots show the full view; the live overlay follows the mouse.
+        if (KeepPosition) SetView(expanded: true, content: true);
+        else _viewTimer.Start();
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -160,28 +168,134 @@ public partial class OverlayWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // Chrome: the header shows while the mouse is over the overlay.
+    // Views, chosen by where the mouse is:
+    // - only the pet, while the mouse is elsewhere and nothing is going on;
+    // - the small view (subtitle rows, no controls) while the mouse is over the pet, and for
+    //   a few seconds around anything going on (a reply, reading aloud, dictation, an error);
+    // - the full view (header, conversation, composer; the pet steps aside) once the mouse
+    //   moves over the small view. It stays while the mouse is within reach of the window.
+
+    private static readonly TimeSpan AttentionLinger = TimeSpan.FromSeconds(5);
 
     protected override void OnPointerEntered(PointerEventArgs e)
     {
         base.OnPointerEntered(e);
-        SetHeaderVisible(true);
         _autoHideTimer.Stop();
     }
 
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        SetHeaderVisible(false);
         if (_vm.AutoHide) ScheduleAutoHide(4_000);
     }
 
-    private void SetHeaderVisible(bool visible)
+    private void UpdateView()
     {
-        // Keep it visible while something in it needs attention.
-        var show = visible || !_vm.IsConnected || _vm.SelectedTab is null || ChatsMenu.IsOpen || ModelMenu.IsOpen;
-        Header.Opacity = show ? 1 : 0.0;
-        Header.IsHitTestVisible = true;
+        // A minimized window (Show desktop) reports no real position; changing views then
+        // would move the bottom edge.
+        if (!IsVisible || WindowState == WindowState.Minimized || _resizeStart is not null) return;
+        var cursor = _host.Platform.Desktop.TryGetCursorPosition(out var cx, out var cy) ? (cx, cy) : ((int, int)?)null;
+        var moved = cursor != _lastCursor;
+        _lastCursor = cursor;
+        var now = DateTime.UtcNow;
+        if (_vm.NeedsAttention) _attentionUntil = now + AttentionLinger;
+        var attention = now < _attentionUntil;
+
+        if (_vm.IsExpanded)
+        {
+            if (KeepFullView() || (cursor is { } c && Inflated(ScreenRect(this), 0.05).Contains(new PixelPoint(c.Item1, c.Item2))))
+                return;
+            SetView(expanded: false, content: attention);
+            if (_vm.AutoHide) ScheduleAutoHide(attention ? 5_000 : 0);
+            return;
+        }
+        var point = cursor is { } p ? new PixelPoint(p.Item1, p.Item2) : (PixelPoint?)null;
+        var overPet = point is { } at && ScreenRect(Pet).Contains(at);
+        // Expand only when the mouse moves over the small view, not when the view appears under it.
+        if (point is { } over && !overPet && moved && _vm.IsContentVisible && ScreenRect(Panel).Contains(over))
+        {
+            SetView(expanded: true, content: true);
+            return;
+        }
+        SetView(expanded: false, content: overPet || attention);
+    }
+
+    /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
+    private bool KeepFullView() =>
+        ChatsMenu.IsOpen || ModelMenu.IsOpen || SourcePicker.IsDropDownOpen || _vm.ComposerText.Trim().Length > 0;
+
+    private void SetView(bool expanded, bool content)
+    {
+        content |= expanded;
+        if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
+        // With only the pet showing, narrow the window to it so the empty space beside it
+        // does not take the clicks meant for what is underneath.
+        if (!content && _vm.IsContentVisible)
+        {
+            _contentWidth = Width;
+            MinWidth = 0;
+            Width = Math.Max(Pet.Bounds.Right + 8, 60);
+        }
+        else if (content && !_vm.IsContentVisible)
+        {
+            MinWidth = 520;
+            Width = Math.Clamp(_contentWidth > 0 ? _contentWidth : 700, MinWidth, MaxWidth);
+        }
+        if (expanded) _vm.ReplyMaxHeight = FullReplyMaxHeight();
+        _vm.IsContentVisible = content;
+        _vm.IsExpanded = expanded;
+        Pet.Opacity = expanded ? 0 : 1;
+        Pet.IsHitTestVisible = !expanded;
+        if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
+        else FollowVoice();
+    }
+
+    /// <summary>The full view may grow up to the top of the screen.</summary>
+    private double FullReplyMaxHeight()
+    {
+        if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen) return 520;
+        var bottom = Position.Y + Bounds.Height * DesktopScaling;
+        var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
+        // Header, status, composer and margins take about this much.
+        return Math.Max(200, room - 190);
+    }
+
+    /// <summary>In the small view, show the rows being read aloud, or the latest rows while it streams.</summary>
+    private void FollowVoice()
+    {
+        if (!_vm.IsSmallView) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            var lines = SubtitleText.TextLayout.TextLines;
+            if (lines.Count == 0) return;
+            var bottom = Math.Max(0, Subtitle.Extent.Height - Subtitle.Viewport.Height);
+            if (!_vm.IsReading) { Subtitle.Offset = new Vector(0, bottom); return; }
+            // Spread the progress over the lines by length, short lines counting a little more.
+            var weights = lines.Select(line => Math.Max(line.Length, 12)).ToList();
+            var target = _vm.ReadingProgress * weights.Sum();
+            var index = 0;
+            for (double sum = 0; index < weights.Count - 1; index++)
+            {
+                sum += weights[index];
+                if (target < sum) break;
+            }
+            var top = lines.Take(index).Sum(line => line.Height);
+            Subtitle.Offset = new Vector(0, Math.Min(top, bottom));
+        }, DispatcherPriority.Background);
+    }
+
+    private PixelRect ScreenRect(Visual visual)
+    {
+        var topLeft = visual.PointToScreen(new Point(0, 0));
+        var bottomRight = visual.PointToScreen(new Point(visual.Bounds.Width, visual.Bounds.Height));
+        return new PixelRect(topLeft, bottomRight);
+    }
+
+    private static PixelRect Inflated(PixelRect rect, double fraction)
+    {
+        var dx = Math.Max(1, (int)Math.Round(rect.Width * fraction));
+        var dy = Math.Max(1, (int)Math.Round(rect.Height * fraction));
+        return new PixelRect(rect.X - dx, rect.Y - dy, rect.Width + 2 * dx, rect.Height + 2 * dy);
     }
 
     private void EndResize(IPointer pointer)
@@ -343,7 +457,8 @@ public partial class OverlayWindow : Window
     /// </summary>
     private void KeepBottomEdge(object? sender, SizeChangedEventArgs e)
     {
-        if (!e.HeightChanged || e.PreviousSize.Height <= 0 || KeepPosition || !_placed) return;
+        if (!e.HeightChanged || e.PreviousSize.Height <= 0 || KeepPosition || !_placed
+            || WindowState == WindowState.Minimized) return;
         var delta = (int)Math.Round((e.NewSize.Height - e.PreviousSize.Height) * DesktopScaling);
         if (delta == 0) return;
         var y = Position.Y - delta;
@@ -376,7 +491,9 @@ public partial class OverlayWindow : Window
     private void SaveGeometry()
     {
         if (_host is null || !IsVisible || KeepPosition) return;
-        var geometry = new List<int> { Position.X, Position.Y, (int)(Bounds.Width * DesktopScaling), (int)(Bounds.Height * DesktopScaling) };
+        // With only the pet showing the window is narrowed; save the width of the views.
+        var width = _vm.IsContentVisible || _contentWidth <= 0 ? Bounds.Width : _contentWidth;
+        var geometry = new List<int> { Position.X, Position.Y, (int)(width * DesktopScaling), (int)(Bounds.Height * DesktopScaling) };
         if (!geometry.SequenceEqual(_host.Settings.WindowGeometry)) _host.Store.Update(s => s.WindowGeometry = geometry);
     }
 }

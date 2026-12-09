@@ -63,7 +63,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
-            OnPropertyChanged(nameof(ReplyMaxHeight));
+            OnPropertyChanged(nameof(SubtitleHeight));
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
@@ -99,7 +99,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer))]
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
@@ -108,9 +108,19 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
     [ObservableProperty] private string _petState = "idle";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ReplyMaxHeight))] private bool _isExpanded;
+    // The overlay has three views, chosen by where the mouse is (see OverlayWindow):
+    // only the pet; the small view (a few subtitle rows of the reply); the full view
+    // (header, whole conversation and composer).
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer))] private bool _isExpanded;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView))] private bool _isContentVisible = true;
+    [ObservableProperty] private double _replyMaxHeight = 520;
 
-    public double ReplyMaxHeight => IsExpanded ? 520 : Math.Max(1, Settings.SubtitleRows) * 22 + 8;
+    public bool IsSmallView => IsContentVisible && !IsExpanded;
+    public bool ShowComposer => IsExpanded || IsDictating;
+    public const double SubtitleLineHeight = 22;
+    public double SubtitleHeight => Math.Clamp(Settings.SubtitleRows, 2, 10) * SubtitleLineHeight;
+    /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
+    public bool NeedsAttention => IsBusy || IsDictating || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
@@ -122,8 +132,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool HasAttachments => AttachedCount > 0;
     public string AttachmentLabel => AttachedCount == 1 ? T("1 screenshot") : T("{0} screenshots", AttachedCount);
     public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
-    /// <summary>With earlier messages above, the latest prompt is also shown in its place among them.</summary>
-    public bool ShowPromptBubble => History.Count > 0 && Prompt.Length > 0;
+    /// <summary>The latest prompt shows as a bubble above its reply, like the earlier ones.</summary>
+    public bool ShowPromptBubble => Prompt.Length > 0;
     /// <summary>The chat the overlay talks to, as the site titles it.</summary>
     public string ChatTitle => SelectedTab?.Title is { Length: > 0 } title ? title : T("No chat open");
     public bool HasReplyText => ReplyText.Length > 0;
@@ -829,7 +839,6 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [RelayCommand] private void OpenSettings() => SettingsRequested?.Invoke();
     [RelayCommand] private void Hide() => HideRequested?.Invoke();
-    [RelayCommand] private void ToggleExpanded() => IsExpanded = !IsExpanded;
     [RelayCommand] private void OpenLinkItem(ReplyLink link) => OpenLink(link);
 
     /// <summary>
