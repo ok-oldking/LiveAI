@@ -24,7 +24,7 @@ jobs:
       - name: Reject files over 20 MB
         shell: bash
         run: |
-          large=$(git ls-files -z | xargs -0 -I{} sh -c 'size=$(wc -c <"{}"); [ "$size" -gt 20971520 ] && echo "$size {}"' )
+          large=$(git ls-files -z | xargs -0 -r stat -c '%s %n' | awk '$1 > 20971520')
           if [ -n "$large" ]; then
             echo "$large"
             echo "::error::Files over 20 MB are tracked. Download them at build time instead."
