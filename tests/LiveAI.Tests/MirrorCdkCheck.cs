@@ -70,6 +70,58 @@ public class MirrorCdkCheck(ITestOutputHelper output)
         Assert.NotNull(index.Find(AppFileManifest.FileName));
     }
 
+    [SkippableFact]
+    public async Task An_older_release_updates_through_the_mirror()
+    {
+        var cdk = FindCdk();
+        Skip.If(cdk is null, $"No CDK: put one in {CdkFileName} or LIVEAI_MIRROR_CDK.");
+        var from = Environment.GetEnvironmentVariable("LIVEAI_LIVE_FROM");
+        Skip.If(string.IsNullOrWhiteSpace(from), "Set LIVEAI_LIVE_FROM to the tag to update from.");
+
+        var work = Path.Combine(Path.GetTempPath(), "liveai-mirror-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(work);
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
+            // A CDK is set, so the service asks Mirror酱 first and only falls back to GitHub.
+            using var updates = new AppUpdateService(() => cdk, http, Path.Combine(work, "downloads"));
+
+            var installed = Path.Combine(work, "installed");
+            var url = $"https://github.com/{AppUpdateService.Repo}/releases/download/{from}/LiveAI-{from}-full.zip";
+            var older = Path.Combine(work, "old.zip");
+            await using (var source = await http.GetStreamAsync(url))
+            await using (var destination = File.Create(older))
+                await source.CopyToAsync(destination);
+            Archives.Extract(older, installed);
+            var olderVersion = AppFileManifest.Read(Path.Combine(installed, AppFileManifest.FileName))!.Version;
+
+            var update = await updates.CheckAsync(olderVersion);
+            Assert.NotNull(update);
+            Assert.Equal("Mirror酱", update!.Source);
+            output.WriteLine($"{olderVersion} -> {update.Version} from {update.Source}, " +
+                             $"incremental={update.Incremental is not null}");
+
+            var payload = await updates.DownloadAsync(update, installed);
+            var fetchedBytes = Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories)
+                .Sum(file => new FileInfo(file).Length);
+            output.WriteLine($"fetched {fetchedBytes / 1048576d:F2} MB of a {update.DownloadSize / 1048576d:F1} MB package");
+            if (update.Incremental is null)
+                Assert.True(fetchedBytes < update.DownloadSize / 10, $"fetched {fetchedBytes} bytes");
+
+            AppUpdateService.Apply(payload, installed);
+
+            var manifest = AppFileManifest.Read(Path.Combine(installed, AppFileManifest.FileName))!;
+            Assert.Equal(update.Version, manifest.Version);
+            foreach (var entry in manifest.Files)
+                Assert.Equal(entry.Sha256, AppFileManifest.Sha256(Path.Combine(installed, entry.Path)));
+            output.WriteLine($"all {manifest.Files.Count} files of {manifest.Version} match their hashes");
+        }
+        finally
+        {
+            try { Directory.Delete(work, recursive: true); } catch (IOException) { }
+        }
+    }
+
     /// <summary>The first key in the local file, or the environment variable.</summary>
     private static string? FindCdk()
     {

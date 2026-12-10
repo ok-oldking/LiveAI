@@ -7,8 +7,10 @@ using static LiveAI.Core.Localization.Localizer;
 namespace LiveAI.Core.Updates;
 
 /// <summary>
-/// One downloadable package of a release. <paramref name="CanRangeRead"/> marks a full package laid out
-/// so the changed files can be read out of it with range requests instead of downloading all of it.
+/// One downloadable package of a release. <paramref name="CanRangeRead"/> marks a full package that is
+/// worth trying to read the changed files out of with range requests instead of downloading all of it.
+/// It is a hope, not a promise: when the server will not range it or it does not turn out to be a zip,
+/// the updater downloads the whole package, so being wrong costs two small requests.
 /// </summary>
 public sealed record UpdatePackage(string Name, string Url, long Size, string? Sha256, bool CanRangeRead = false);
 
@@ -195,11 +197,12 @@ public sealed class AppUpdateService : IDisposable
 
         var tag = string.IsNullOrWhiteSpace(mirror.VersionName) ? "v" + latest : mirror.VersionName;
         // The mirror serves its own delta package when it has built one for the installed version, and
-        // the release's full zip until then. A zip can be range-read, so an update right after a
-        // release costs about the same either way.
-        var isZip = !mirror.IsIncremental && mirror.Url!.Contains(".zip", StringComparison.OrdinalIgnoreCase);
+        // the release's full zip until then, which is read a piece at a time like GitHub's. The mirror's
+        // download links carry no file name, so what the package is cannot be told from the URL: the
+        // delta is the one it says is incremental, and the other is tried as a zip.
         var name = mirror.IsIncremental ? $"LiveAI-{tag}-update.7z" : $"LiveAI-{tag}-full.zip";
-        var package = new UpdatePackage(name, mirror.Url, mirror.FileSize, mirror.Sha256, CanRangeRead: isZip);
+        var package = new UpdatePackage(name, mirror.Url!, mirror.FileSize, mirror.Sha256,
+            CanRangeRead: !mirror.IsIncremental);
 
         return (true, new AppUpdate
         {
