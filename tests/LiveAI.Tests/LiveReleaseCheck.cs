@@ -76,8 +76,8 @@ public class LiveReleaseCheck(ITestOutputHelper output)
             var payload = await updates.DownloadAsync(update, installed);
             var fetched = Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories).ToList();
             var fetchedBytes = fetched.Sum(file => new FileInfo(file).Length);
-            output.WriteLine($"fetched {fetched.Count} files, {fetchedBytes / 1048576d:F2} MB " +
-                             $"of a {update.Full!.Size / 1048576d:F1} MB package");
+            output.WriteLine($"read {fetched.Count} files, {fetchedBytes / 1048576d:F2} MB " +
+                             $"out of a {update.Full!.Size / 1048576d:F1} MB package");
             // The point of range-reading: a small part of the package, not all of it.
             Assert.True(fetchedBytes < update.Full.Size / 10, $"fetched {fetchedBytes} bytes");
 

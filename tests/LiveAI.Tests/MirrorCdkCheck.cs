@@ -106,11 +106,15 @@ public class MirrorCdkCheck(ITestOutputHelper output)
                              $"incremental={update.Incremental is not null}");
 
             var payload = await updates.DownloadAsync(update, installed);
-            var fetchedBytes = Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories)
+            var payloadBytes = Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories)
                 .Sum(file => new FileInfo(file).Length);
-            output.WriteLine($"fetched {fetchedBytes / 1048576d:F2} MB of a {update.DownloadSize / 1048576d:F1} MB package");
+            // Two different costs: a delta is downloaded whole, so the package size is what it costs,
+            // while a full package is read in pieces and the files written are roughly what came over.
+            output.WriteLine(update.Incremental is not null
+                ? $"downloaded a {update.DownloadSize / 1048576d:F2} MB delta, {payloadBytes / 1048576d:F2} MB of files"
+                : $"read {payloadBytes / 1048576d:F2} MB out of a {update.DownloadSize / 1048576d:F1} MB package");
             if (update.Incremental is null)
-                Assert.True(fetchedBytes < update.DownloadSize / 10, $"fetched {fetchedBytes} bytes");
+                Assert.True(payloadBytes < update.DownloadSize / 10, $"read {payloadBytes} bytes");
 
             AppUpdateService.Apply(payload, installed);
 
