@@ -1,13 +1,5 @@
 name: mirrorchyan_release
 
-# Uploads a published release's packages to Mirror酱, which serves them from inside China.
-#
-# HELD BACK ON PURPOSE: nothing triggers this. LiveAI can already update *from* the mirror (Settings →
-# About → Updates, with a CDK), but no release is pushed *to* it yet. To turn it on, add the
-# MirrorChyanUploadToken secret, register "LiveAI" as a resource, and run this workflow by hand once;
-# then, if it should happen on every release, add this step to the release job in build.yml:
-#
-#     - run: gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
 on:
   workflow_dispatch:
     inputs:
