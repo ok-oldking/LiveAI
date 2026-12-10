@@ -229,7 +229,9 @@ public sealed class AppUpdateService : IDisposable
         try
         {
             var url = $"https://raw.githubusercontent.com/{_repo}/{Uri.EscapeDataString(release.TagName)}/CHANGELOG.md";
-            using var response = await _http.GetAsync(url, token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            GitHubReleases.Identify(request);
+            using var response = await _http.SendAsync(request, token).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
                 var notes = ChangelogNotes(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false), current, latest);
@@ -401,7 +403,9 @@ public sealed class AppUpdateService : IDisposable
     private async Task<string> FetchAsync(UpdatePackage package, string folder, IProgress<UpdateProgress>? progress, CancellationToken token)
     {
         var archive = Path.Combine(_workDirectory, Path.GetFileName(package.Name));
-        using (var response = await _http.GetAsync(package.Url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
+        using var request = new HttpRequestMessage(HttpMethod.Get, package.Url);
+        GitHubReleases.Identify(request);
+        using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
         {
             response.EnsureSuccessStatusCode();
             var total = response.Content.Headers.ContentLength ?? package.Size;

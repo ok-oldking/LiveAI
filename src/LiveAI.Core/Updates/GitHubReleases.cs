@@ -75,11 +75,23 @@ public sealed class GitHubReleases(HttpClient http)
         return match ?? throw new HttpRequestException($"{repo} has no published release.");
     }
 
-    private Task<HttpResponseMessage> GetAsync(string url, CancellationToken token)
+    private async Task<HttpResponseMessage> GetAsync(string url, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        return http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        Identify(request);
+        // Awaited rather than returned: the request is disposed when this method returns.
+        return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Names us to GitHub, whose API answers 403 to a request without a User-Agent. It goes on the
+    /// request and not on the client, so that passing in a client the rest of the app shares works too.
+    /// </summary>
+    public static void Identify(HttpRequestMessage request)
+    {
+        if (request.Headers.UserAgent.Count == 0)
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("LiveAI", AppUpdateService.CurrentVersion));
     }
 
     private static async Task<HttpRequestException> DescribeAsync(HttpResponseMessage response, string repo, CancellationToken token)

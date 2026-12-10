@@ -49,6 +49,7 @@ public sealed class HttpRemoteFile : IRemoteFile
     public static async Task<HttpRemoteFile> OpenAsync(HttpClient http, string url, CancellationToken token = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        GitHubReleases.Identify(request);
         request.Headers.Range = new RangeHeaderValue(0, 0);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -77,6 +78,7 @@ public sealed class HttpRemoteFile : IRemoteFile
             throw new ArgumentOutOfRangeException(nameof(offset), $"Asked for {count} bytes at {offset} of a {Length}-byte package.");
 
         using var request = new HttpRequestMessage(HttpMethod.Get, _url);
+        GitHubReleases.Identify(request);
         request.Headers.Range = new RangeHeaderValue(offset, offset + count - 1);
         var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         try
