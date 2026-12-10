@@ -369,17 +369,21 @@ async element => {
     };
     // The reply view draws raster images only, so turn chart SVGs into PNGs here.
     // Results are cached on the page: the reply is read again on every poll.
-    const svgCache = window.__liveAiSvgPng || (window.__liveAiSvgPng = new Map());
+    const svgCache = window.__liveAiSvgPng3x || (window.__liveAiSvgPng3x = new Map());
     const svgToPng = (source, width, height) => new Promise(resolve => {
         const picture = new Image();
         const timer = setTimeout(() => resolve(null), 2000);
         picture.onload = () => {
             clearTimeout(timer);
             try {
-                const scale = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+                // SVGs are vectors: draw them at three times their size (the automated browser's
+                // pixel ratio is 1), so they stay sharp on scaled displays and when zoomed in.
+                const cssWidth = width || picture.naturalWidth || 300;
+                const cssHeight = height || picture.naturalHeight || 150;
+                const scale = Math.max(1, Math.min(3, 4096 / Math.max(cssWidth, cssHeight)));
                 const canvas = element.ownerDocument.createElement('canvas');
-                canvas.width = Math.round((width || picture.naturalWidth || 300) * scale);
-                canvas.height = Math.round((height || picture.naturalHeight || 150) * scale);
+                canvas.width = Math.round(cssWidth * scale);
+                canvas.height = Math.round(cssHeight * scale);
                 canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
                 resolve(canvas.toDataURL('image/png'));
             } catch (_) { resolve(null); }
