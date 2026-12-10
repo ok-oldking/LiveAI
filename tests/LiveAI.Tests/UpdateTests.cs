@@ -89,20 +89,19 @@ public class AssetSelectionTests
     private static GitHubAsset Asset(string name) => new() { Name = name, BrowserDownloadUrl = "https://example.invalid/" + name };
 
     [Fact]
-    public void The_update_and_full_packages_are_told_apart()
+    public void The_full_package_is_picked_out_of_a_release()
     {
         List<GitHubAsset> assets =
         [
-            Asset("LiveAI-v1.2.3-setup.exe"), Asset("LiveAI-v1.2.3-full.7z"),
-            Asset("LiveAI-v1.2.3-update.7z"), Asset("SHA256SUMS.txt"),
+            Asset("LiveAI-v1.2.3-setup.exe"), Asset("LiveAI-v1.2.3-files.json"),
+            Asset("LiveAI-v1.2.3-full.zip"), Asset("SHA256SUMS.txt"),
         ];
-        Assert.Equal("LiveAI-v1.2.3-update.7z", GitHubReleases.SelectAsset(assets, AppUpdateService.IncrementalPattern)?.Name);
-        Assert.Equal("LiveAI-v1.2.3-full.7z", GitHubReleases.SelectAsset(assets, AppUpdateService.FullPattern)?.Name);
+        Assert.Equal("LiveAI-v1.2.3-full.zip", GitHubReleases.SelectAsset(assets, AppUpdateService.FullPattern)?.Name);
     }
 
     [Fact]
-    public void A_release_without_packages_selects_nothing() =>
-        Assert.Null(GitHubReleases.SelectAsset([Asset("LiveAI-v1.2.3-setup.exe")], AppUpdateService.IncrementalPattern));
+    public void A_release_without_a_full_package_selects_nothing() =>
+        Assert.Null(GitHubReleases.SelectAsset([Asset("LiveAI-v1.2.3-setup.exe")], AppUpdateService.FullPattern));
 }
 
 /// <summary>

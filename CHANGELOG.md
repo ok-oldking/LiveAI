@@ -8,4 +8,5 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - The .NET / Avalonia rewrite of the Python app: hold a key, speak, and LiveAI sends your words with a
   screenshot to ChatGPT or Gemini in a browser window and shows the reply in an overlay.
 - Speech recognized on this PC with downloadable sherpa-onnx models, or by the chat site's own dictation.
-- Updates in place from GitHub or Mirror酱, downloading only the files that changed.
+- Updates in place from GitHub or Mirror酱, reading only the files that changed out of the release's
+  package with HTTP range requests, so any installed version updates from the newest release alone.

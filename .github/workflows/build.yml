@@ -78,28 +78,11 @@ jobs:
             Write-Warning "Chinese installer translation not downloaded: $_"
           }
 
-      - name: Fetch previous release file list
-        id: base
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The update package holds only the files that changed since the latest published release.
-          $tags = gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 20 --json tagName --jq '.[].tagName'
-          $prev = @($tags | Where-Object { $_ -and $_ -ne $env:GITHUB_REF_NAME })[0]
-          if (-not $prev) { Write-Host 'No previous release; this build has no update package.'; exit 0 }
-          $dir = Join-Path $env:RUNNER_TEMP 'base'
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          gh release download $prev --repo $env:GITHUB_REPOSITORY --pattern 'LiveAI-*-files.json' --dir $dir
-          $manifest = Get-ChildItem $dir -Filter '*-files.json' | Select-Object -First 1
-          if (-not $manifest) { Write-Host "No file list in $prev."; exit 0 }
-          Write-Host "Diffing against $prev"
-          "manifest=$($manifest.FullName)" >> $env:GITHUB_OUTPUT
-          exit 0  # a failed "gh release download" above must not fail the step
-
+      # No previous release is needed: a release carries one full package, and the updater reads the
+      # files that changed out of it with range requests, whatever version is installed.
       - name: Build packages
         shell: pwsh
-        run: ./tools/build-release.ps1 -Version '${{ steps.version.outputs.version }}' -BaseManifest '${{ steps.base.outputs.manifest }}'
+        run: ./tools/build-release.ps1 -Version '${{ steps.version.outputs.version }}'
 
       - name: Upload packages
         uses: actions/upload-artifact@v4

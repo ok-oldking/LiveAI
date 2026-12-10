@@ -1,16 +1,14 @@
 # Builds the LiveAI release packages into dist\:
 #   LiveAI-v<ver>-setup.exe   full installer (Inno Setup)
-#   LiveAI-v<ver>-update.7z   only the files that changed since the previous release (needs -BaseManifest)
-#   LiveAI-v<ver>-full.7z     the whole app; the updater's fallback and a portable copy
-#   LiveAI-v<ver>-files.json  file list with hashes; the next release diffs against it
+#   LiveAI-v<ver>-full.zip    the whole app, and what an update reads from with range requests
+#   LiveAI-v<ver>-files.json  every file with its hash; the updater diffs against it
 #   SHA256SUMS.txt
+# There is no separate update package: the updater reads the changed files out of the full zip, so
+# any installed version can update from the newest release alone.
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\build-release.ps1 [-Version 1.2.3]
-#           [-BaseManifest prev-files.json] [-SkipSetup] [-SkipTests]
+#           [-SkipSetup] [-SkipTests]
 param(
     [string]$Version,
-    # app-files.json of the previous release (its LiveAI-v<prev>-files.json asset).
-    # Without it there is nothing to diff against, so no update package is built.
-    [string]$BaseManifest,
     [string]$OutputDir,
     [switch]$SkipSetup,
     [switch]$SkipTests
@@ -72,49 +70,43 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 # The same list is a release asset, so the next release can diff against it without unpacking anything.
 Copy-Item (Join-Path $publishDir 'app-files.json') (Join-Path $OutputDir "LiveAI-$tag-files.json")
 
-$sevenZip = (Get-Command '7z.exe' -ErrorAction SilentlyContinue).Source
-if (-not $sevenZip) {
-    $sevenZip = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
-}
-if (-not $sevenZip) { throw '7-Zip (7z.exe) not found.' }
+# Full package: the whole app as a zip, which is also the only thing an update downloads from.
+# Each entry is compressed on its own, so the updater can fetch just the files that changed with
+# HTTP range requests; a solid archive would force it to pull the whole stream. Already-compressed
+# files are stored as they are, which costs nothing and zips many times faster.
+#
+# app-files.json goes in last, right before the central directory, so one range request at the end
+# of the file gets the updater both the file list and the index.
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$storedExtensions = @('.onnx', '.webp', '.png', '.ico', '.zip', '.7z', '.gz', '.xz', '.woff', '.woff2', '.jpg', '.jpeg')
+$zipPath = Join-Path $OutputDir "LiveAI-$tag-full.zip"
+$manifestRelative = 'app-files.json'
+$entries = @(@($files | ForEach-Object { $_.path }) | Where-Object { $_ -ne $manifestRelative }) + $manifestRelative
 
-function New-Package([string]$archive, [string]$sourceDir) {
-    # Solid LZMA2, the same compression as the installer.
-    Push-Location $sourceDir
-    try { Invoke-Checked $sevenZip @('a', '-t7z', '-m0=lzma2', '-mx=9', '-ms=on', '-mmt=on', '-bso0', '-bsp0', $archive, '*') }
-    finally { Pop-Location }
-}
+$zipStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::Create)
+try {
+    $zip = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($relative in $entries) {
+            $source = Join-Path $publishDir ($relative -replace '/', '\')
+            $level = if ($storedExtensions -contains [System.IO.Path]::GetExtension($source).ToLowerInvariant()) {
+                [System.IO.Compression.CompressionLevel]::NoCompression
+            } else {
+                [System.IO.Compression.CompressionLevel]::Optimal
+            }
+            $entry = $zip.CreateEntry($relative, $level)
+            $entryStream = $entry.Open()
+            try {
+                $sourceStream = [System.IO.File]::OpenRead($source)
+                try { $sourceStream.CopyTo($entryStream) } finally { $sourceStream.Dispose() }
+            } finally { $entryStream.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+} finally { $zipStream.Dispose() }
 
-# Full package: the whole app. The updater falls back to it when the update package is not enough
-# (the user skipped a release that changed other files); it is also a portable copy.
-$fullPackage = Join-Path $OutputDir "LiveAI-$tag-full.7z"
-New-Package $fullPackage $publishDir
-Write-Host "Full package: $fullPackage" -ForegroundColor Green
-
-# Update package: the files that differ from the previous release, plus the complete file list.
-# The .NET runtime, Playwright and sherpa-onnx are identical between releases unless they are
-# upgraded, so a typical update is a few hundred KB instead of the whole app.
-if ($BaseManifest -and (Test-Path $BaseManifest)) {
-    $base = @{}
-    (Get-Content -Raw -Encoding UTF8 $BaseManifest | ConvertFrom-Json).files | ForEach-Object { $base[$_.path] = $_.sha256 }
-    $deltaDir = Join-Path $OutputDir 'delta'
-    New-Item -ItemType Directory -Force $deltaDir | Out-Null
-    $changed = @($files | Where-Object { $base[$_.path] -ne $_.sha256 })
-    foreach ($file in $changed) {
-        $dest = Join-Path $deltaDir $file.path
-        New-Item -ItemType Directory -Force (Split-Path -Parent $dest) | Out-Null
-        Copy-Item (Join-Path $publishDir $file.path) $dest
-    }
-    Copy-Item (Join-Path $publishDir 'app-files.json') $deltaDir
-    $updatePackage = Join-Path $OutputDir "LiveAI-$tag-update.7z"
-    New-Package $updatePackage $deltaDir
-    Remove-Item -Recurse -Force $deltaDir
-    $changedMb = [math]::Round((($changed | ForEach-Object { $_.size }) | Measure-Object -Sum).Sum / 1MB, 2)
-    Write-Host "Update package: $updatePackage ($($changed.Count) of $($files.Count) files changed, $changedMb MB)" -ForegroundColor Green
-} else {
-    Write-Host 'No previous file list (-BaseManifest): skipping the update package; updates use the full package.' -ForegroundColor Yellow
-}
+$zipMb = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)
+Write-Host "Full package: $zipPath ($($entries.Count) entries, $zipMb MB)" -ForegroundColor Green
 
 if (-not $SkipSetup) {
     $iscc = (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue).Source

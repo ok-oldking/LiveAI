@@ -49,38 +49,49 @@ dotnet run --project src/LiveAI.App -- --snapshot shots --config-dir demo-config
 
 ## Releasing
 
-`tools/build-release.ps1` builds everything a release carries into `dist\`. It needs 7-Zip, and Inno
-Setup 6 unless you pass `-SkipSetup`.
+`tools/build-release.ps1` builds everything a release carries into `dist\`. It needs Inno Setup 6
+unless you pass `-SkipSetup`.
 
 ```powershell
-./tools/build-release.ps1 -Version 0.1.1 -BaseManifest dist-previous/LiveAI-v0.1.0-files.json
+./tools/build-release.ps1 -Version 0.1.1
 ```
 
 | File | What it is |
 | --- | --- |
 | `LiveAI-v<ver>-setup.exe` | The installer, for a new install or an upgrade |
-| `LiveAI-v<ver>-update.7z` | Only the files that changed since the previous release — what the in-app updater downloads |
-| `LiveAI-v<ver>-full.7z` | The whole app: a portable copy, and the updater's fallback |
-| `LiveAI-v<ver>-files.json` | Every file of this version with its hash; the next release diffs against it |
+| `LiveAI-v<ver>-full.zip` | The whole app: a portable copy, and what an update reads from |
+| `LiveAI-v<ver>-files.json` | Every file of this version with its hash |
 | `SHA256SUMS.txt` | Hashes of the files above |
 
+There is no separate update package, and a release is built without looking at the one before it.
+
 Add a `## vX.Y.Z` section to `CHANGELOG.md` and push the matching tag: `.github/workflows/build.yml`
-builds the packages, writes the release notes from that section, and publishes the release. The build
-downloads the previous release's `files.json` to work out what changed, so a typical update package is
-a few hundred KB against a 100 MB app. Any other push only builds and tests.
+builds the packages, writes the release notes from that section, and publishes the release. Any other
+push only builds and tests.
 
 ### Updating in place
 
-LiveAI updates itself from **Settings → About → Updates**. It takes the small update package and checks
-every file the package does not contain against the installed copy by hash, so skipping releases is
-safe: when one does not match, it downloads the full package instead. Files are swapped while the app
-runs — each one is moved aside to `*.old` and deleted on the next start — and a failure anywhere undoes
-the whole update. Settings, logs and the browser profile live in `%APPDATA%\LiveAI` and are never touched.
+LiveAI updates itself from **Settings → About → Updates**, and it does not download the package to do
+it. A zip keeps an index of its contents at the end and compresses every file on its own, so the
+updater reads the index with one HTTP range request, compares the file list inside the package with
+the installed files by hash, and fetches only the files that differ — neighbours in one request, six
+at a time. Whatever version is installed, the newest release alone is enough: an update costs what
+actually changed, not what a chain of releases changed. Updating LiveAI 0.1.0 to 0.1.1 above fetches
+about **1.2 MB of a 140 MB package**.
 
-With a Mirror酱 CDK entered in the same place, updates come from
-[Mirror酱](https://mirrorchyan.com) instead, which is reachable from China; GitHub takes over whenever
-the mirror cannot be reached. Uploading releases *to* the mirror is not switched on yet — see
-`.github/workflows/mirrorchyan_release.yml`.
+It downloads the whole package instead when the server ignores range requests, when so much changed
+that fetching it piece by piece saves nothing, or when anything about the package does not add up.
+Every fetched file is checked against its hash from the package's own file list.
+
+Files are swapped while the app runs — each one is moved aside to `*.old` and deleted on the next
+start — and a failure anywhere undoes the whole update. Settings, logs and the browser profile live in
+`%APPDATA%\LiveAI` and are never touched.
+
+With a Mirror酱 CDK entered in the same place, updates come from [Mirror酱](https://mirrorchyan.com)
+instead, which is reachable from China; GitHub takes over whenever the mirror cannot be reached. When
+the mirror offers an incremental package of its own, that is downloaded as it comes; until it has
+built one, its copy of the full package is range-read just like GitHub's. Uploading releases *to* the
+mirror is not switched on yet — see `.github/workflows/mirrorchyan_release.yml`.
 
 ## Architecture
 
@@ -88,7 +99,7 @@ the mirror cannot be reached. Uploading releases *to* the mirror is not switched
 src/
   LiveAI.Core               net10.0, no OS-specific code
     Chat/                   ChatGPT and Gemini drivers (Playwright), ChatBrowser worker, page scripts
-    Updates/                In-app update: GitHub and Mirror酱 sources, file manifests, applying
+    Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  audio.cpp server, streaming LocalVoice, sentence splitting, TTS text cleanup
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog

@@ -6,8 +6,11 @@ using static LiveAI.Core.Localization.Localizer;
 
 namespace LiveAI.Core.Updates;
 
-/// <summary>One downloadable package of a release.</summary>
-public sealed record UpdatePackage(string Name, string Url, long Size, string? Sha256);
+/// <summary>
+/// One downloadable package of a release. <paramref name="CanRangeRead"/> marks a full package laid out
+/// so the changed files can be read out of it with range requests instead of downloading all of it.
+/// </summary>
+public sealed record UpdatePackage(string Name, string Url, long Size, string? Sha256, bool CanRangeRead = false);
 
 /// <summary>A release newer than the running app.</summary>
 public sealed class AppUpdate
@@ -20,14 +23,26 @@ public sealed class AppUpdate
     public string Notes { get; init; } = "";
     /// <summary>Where it was found: "GitHub" or "Mirror酱".</summary>
     public string Source { get; init; } = "";
-    /// <summary>Only the files that changed since the previous release. Null when the release has none.</summary>
+    /// <summary>
+    /// A package holding only the files that changed, built by whoever published it. GitHub releases
+    /// carry none — the updater reads the changes out of <see cref="Full"/> instead — but MirrorChyan
+    /// builds its own for a given installed version, and that is taken as it comes.
+    /// </summary>
     public UpdatePackage? Incremental { get; init; }
-    /// <summary>The whole app, used when the incremental package is not enough.</summary>
+
+    /// <summary>The whole app. Range-readable, so an update usually fetches a small part of it.</summary>
     public UpdatePackage? Full { get; init; }
 
     public bool CanApply => Incremental is not null || Full is not null;
-    /// <summary>What the download will cost: the incremental package when there is one.</summary>
+
+    /// <summary>
+    /// What the download will cost at most. A range-readable full package nearly always costs far less,
+    /// but how much less is only known once its index and the installed files have been compared.
+    /// </summary>
     public long DownloadSize => (Incremental ?? Full)?.Size ?? 0;
+
+    /// <summary>Whether the size above is an upper bound rather than what the download will cost.</summary>
+    public bool SizeIsUpperBound => Incremental is null && Full is { CanRangeRead: true };
 }
 
 public sealed record UpdateProgress(string Stage, double Percent, string? Detail = null);
@@ -36,13 +51,16 @@ public sealed record UpdateProgress(string Stage, double Percent, string? Detail
 /// Updates LiveAI in place from its own releases. Each release carries
 /// <list type="bullet">
 /// <item><c>LiveAI-vX.Y.Z-setup.exe</c>: the installer, for a new install;</item>
-/// <item><c>LiveAI-vX.Y.Z-update.7z</c>: only the files that changed since the previous release;</item>
-/// <item><c>LiveAI-vX.Y.Z-full.7z</c>: the whole app;</item>
-/// <item><c>LiveAI-vX.Y.Z-files.json</c>: the file list the next release diffs against.</item>
+/// <item><c>LiveAI-vX.Y.Z-full.zip</c>: the whole app, which an update reads what it needs out of;</item>
+/// <item><c>LiveAI-vX.Y.Z-files.json</c>: every file of the release with its hash.</item>
 /// </list>
-/// The small package is tried first. Every file of the new version that it does not contain is checked
-/// against the installed copy by hash, so skipping releases is safe: when one does not match, the full
-/// package is downloaded instead. A typical update is a few hundred KB rather than 100 MB.
+/// There is no separate update package. A zip indexes its contents at the end and compresses each file
+/// on its own, so <see cref="RangeUpdate"/> reads the index with a range request, compares the file list
+/// in the package with the installed files by hash, and fetches only the ones that differ. Whatever
+/// version is installed, the newest release alone is enough, and an update costs what actually changed:
+/// a few hundred KB to a couple of MB rather than the whole 140 MB package. The package is downloaded
+/// in full only when the server will not range it, when too much changed for it to be worth it, or when
+/// a mirror serves its own incremental package instead.
 /// <para>
 /// Applying works while LiveAI is running, because Windows lets a loaded exe or DLL be renamed: each
 /// file is moved aside to <c>*.old</c> and the new one copied in, and any failure undoes every change.
@@ -54,8 +72,8 @@ public sealed class AppUpdateService : IDisposable
 {
     public const string Repo = "ok-oldking/LiveAI";
     public const string MirrorResourceId = "LiveAI";
-    public const string IncrementalPattern = "LiveAI-*-update.7z";
-    public const string FullPattern = "LiveAI-*-full.7z";
+    /// <summary>The full package: one zip per release, which an update reads the changed files out of.</summary>
+    public const string FullPattern = "LiveAI-*-full.zip";
     public const string CleanupListName = "update-cleanup.txt";
     public const string AppExecutableName = "LiveAI.exe";
 
@@ -143,8 +161,9 @@ public sealed class AppUpdateService : IDisposable
             ReleaseUrl = release.HtmlUrl,
             Notes = await FetchNotesAsync(release, currentVersion, latest, token).ConfigureAwait(false),
             Source = "GitHub",
-            Incremental = ToPackage(GitHubReleases.SelectAsset(release.Assets, IncrementalPattern)),
-            Full = ToPackage(GitHubReleases.SelectAsset(release.Assets, FullPattern)),
+            // A release carries no delta package: the changed files are read out of the full zip.
+            Incremental = null,
+            Full = ToPackage(GitHubReleases.SelectAsset(release.Assets, FullPattern), canRangeRead: true),
         };
     }
 
@@ -175,7 +194,12 @@ public sealed class AppUpdateService : IDisposable
         if (string.IsNullOrWhiteSpace(mirror.Url)) return (false, null);
 
         var tag = string.IsNullOrWhiteSpace(mirror.VersionName) ? "v" + latest : mirror.VersionName;
-        var package = new UpdatePackage($"LiveAI-{tag}-update.7z", mirror.Url, mirror.FileSize, mirror.Sha256);
+        // The mirror serves its own delta package when it has built one for the installed version, and
+        // the release's full zip until then. A zip can be range-read, so an update right after a
+        // release costs about the same either way.
+        var isZip = !mirror.IsIncremental && mirror.Url!.Contains(".zip", StringComparison.OrdinalIgnoreCase);
+        var name = mirror.IsIncremental ? $"LiveAI-{tag}-update.7z" : $"LiveAI-{tag}-full.zip";
+        var package = new UpdatePackage(name, mirror.Url, mirror.FileSize, mirror.Sha256, CanRangeRead: isZip);
 
         return (true, new AppUpdate
         {
@@ -184,21 +208,19 @@ public sealed class AppUpdateService : IDisposable
             ReleaseUrl = $"https://github.com/{_repo}/releases/tag/{Uri.EscapeDataString(tag)}",
             Notes = ReleaseBodyNotes(mirror.ReleaseNote),
             Source = "Mirror酱",
-            // The mirror sends one package. Whether it holds only the changed files or the whole app,
-            // the file list inside it says which files the new version has, so applying is the same.
-            Incremental = package,
-            Full = null,
+            Incremental = mirror.IsIncremental ? package : null,
+            Full = mirror.IsIncremental ? null : package,
         });
     }
 
-    private static UpdatePackage? ToPackage(GitHubAsset? asset)
+    private static UpdatePackage? ToPackage(GitHubAsset? asset, bool canRangeRead = false)
     {
         const string prefix = "sha256:";
         if (asset is null) return null;
         var digest = asset.Digest is not null && asset.Digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             ? asset.Digest[prefix.Length..].Trim().ToLowerInvariant()
             : null;
-        return new UpdatePackage(asset.Name, asset.BrowserDownloadUrl, asset.Size, digest);
+        return new UpdatePackage(asset.Name, asset.BrowserDownloadUrl, asset.Size, digest, CanRangeRead: canRangeRead);
     }
 
     /// <summary>The changelog sections newer than the running version, falling back to the release body.</summary>
@@ -273,9 +295,9 @@ public sealed class AppUpdateService : IDisposable
     }
 
     /// <summary>
-    /// Downloads what is needed to bring <paramref name="targetDirectory"/> up to date and returns the folder
-    /// to hand to <see cref="Apply"/>: the incremental package when the installed copy already has every other
-    /// file of the new version, otherwise the full one.
+    /// Fetches what is needed to bring <paramref name="targetDirectory"/> up to date and returns the folder
+    /// to hand to <see cref="Apply"/>. Normally that means reading the files that changed out of the
+    /// release's full package with range requests, without downloading the rest of it.
     /// </summary>
     public async Task<string> DownloadAsync(
         AppUpdate update,
@@ -290,6 +312,12 @@ public sealed class AppUpdateService : IDisposable
         Directory.CreateDirectory(_workDirectory);
 
         var full = update.Full;
+        if (full is { CanRangeRead: true })
+        {
+            var ranged = await TryRangeUpdateAsync(full, targetDirectory, progress, token).ConfigureAwait(false);
+            if (ranged is not null) return ranged;
+        }
+
         if (update.Incremental is { } incremental)
         {
             var payload = await FetchAsync(incremental, "update", progress, token).ConfigureAwait(false);
@@ -315,6 +343,45 @@ public sealed class AppUpdateService : IDisposable
         return whole;
     }
 
+    /// <summary>
+    /// Reads the changed files out of the full package with range requests. Returns null when that cannot
+    /// be done — a server that ignores ranges, a package laid out some other way, or so much changed that
+    /// the whole download is no worse — and the caller falls back to downloading it.
+    /// </summary>
+    private async Task<string?> TryRangeUpdateAsync(
+        UpdatePackage package, string targetDirectory, IProgress<UpdateProgress>? progress, CancellationToken token)
+    {
+        var payload = Path.Combine(_workDirectory, "ranged");
+        try
+        {
+            var remote = await HttpRemoteFile.OpenAsync(_http, package.Url, token).ConfigureAwait(false);
+            var result = await RangeUpdate.PrepareAsync(remote, targetDirectory, payload, progress, token).ConfigureAwait(false);
+            Log.Info($"Fetched {result.ChangedFiles} of {result.TotalFiles} files " +
+                     $"({result.FetchedBytes / 1048576d:F1} MB in {result.Requests} requests) from {package.Name}");
+            return payload;
+        }
+        catch (RangeUpdateException error)
+        {
+            Log.Info($"Reading {package.Name} piece by piece did not work out ({error.Message}); downloading all of it.");
+            TryDelete(payload);
+            return null;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException && !token.IsCancellationRequested)
+        {
+            // A dropped connection mid-way: the whole download retries from scratch and resumes nothing,
+            // which is still better than failing the update.
+            Log.Warning($"Reading {package.Name} piece by piece failed ({error.Message}); downloading all of it.");
+            TryDelete(payload);
+            return null;
+        }
+    }
+
+    private static void TryDelete(string directory)
+    {
+        try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
     /// <summary>The release's full package on GitHub, for a mirror update whose own package fell short.</summary>
     private async Task<UpdatePackage?> ResolveFullPackageAsync(string tagName, CancellationToken token)
     {
@@ -322,7 +389,7 @@ public sealed class AppUpdateService : IDisposable
         {
             var release = await _gitHub.FetchLatestAsync(_repo, includePrereleases: false, token).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(tagName) && Versions.Compare(release.TagName, tagName) != 0) return null;
-            return ToPackage(GitHubReleases.SelectAsset(release.Assets, FullPattern));
+            return ToPackage(GitHubReleases.SelectAsset(release.Assets, FullPattern), canRangeRead: true);
         }
         catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
         {

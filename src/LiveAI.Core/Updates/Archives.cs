@@ -4,10 +4,13 @@ using SharpCompress.Common;
 
 namespace LiveAI.Core.Updates;
 
-/// <summary>Unpacks an update package. The packages are 7z; a zip is accepted too.</summary>
+/// <summary>
+/// Unpacks a whole package, which is what happens when it cannot be range-read: LiveAI's own packages
+/// are zips, and a mirror's incremental package is whatever it built, usually 7z.
+/// </summary>
 public static class Archives
 {
-    // SharpCompress caps LZMA dictionaries at 64 MiB against hostile input. LiveAI's own packages are
+    // SharpCompress caps LZMA dictionaries at 64 MiB against hostile input. A mirror's packages are
     // built with 7-Zip's "ultra" settings, whose dictionary is larger, and every download is hash-checked.
     private const long MaxDictionaryBytes = 512L * 1024 * 1024;
 

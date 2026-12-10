@@ -83,9 +83,13 @@ public sealed partial class SettingsViewModel
 
             UpdateAvailable = true;
             UpdateNotes = _update.Notes;
-            UpdateStatus = _update.CanApply
-                ? T("LiveAI {0} is available from {1} ({2:F1} MB).", _update.Version, _update.Source, _update.DownloadSize / 1048576d)
-                : T("LiveAI {0} is available, but only as an installer. Open the release page to download it.", _update.Version);
+            UpdateStatus = !_update.CanApply
+                ? T("LiveAI {0} is available, but only as an installer. Open the release page to download it.", _update.Version)
+                : _update.SizeIsUpperBound
+                    // The update reads only the changed files out of the package, and how much that is
+                    // is known only once its index and the installed files have been compared.
+                    ? T("LiveAI {0} is available from {1}. Only the files that changed are downloaded.", _update.Version, _update.Source)
+                    : T("LiveAI {0} is available from {1} ({2:F1} MB).", _update.Version, _update.Source, _update.DownloadSize / 1048576d);
             Log.Info($"Update {_update.Version} found on {_update.Source}");
         }
         catch (Exception error) when (error is not OperationCanceledException)

@@ -24,11 +24,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The installer is the per-architecture download; the update package is architecture-neutral.
+          # The installer is the per-architecture download; the full package is architecture-neutral,
+          # and the mirror builds its own incremental packages from it.
           - arch: x64
             filename: 'LiveAI-*-setup.exe'
           - arch: ''
-            filename: 'LiveAI-*-update.7z'
+            filename: 'LiveAI-*-full.zip'
     steps:
       - uses: MirrorChyan/uploading-action@v1
         with:

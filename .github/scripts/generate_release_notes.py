@@ -57,8 +57,8 @@ def main() -> int:
     body.append(
         f"| File | For |\n| --- | --- |\n"
         f"| `LiveAI-{tag}-setup.exe` | A new install or an upgrade over an existing one |\n"
-        f"| `LiveAI-{tag}-update.7z` | What the in-app updater downloads: only the files that changed |\n"
-        f"| `LiveAI-{tag}-full.7z` | The whole app, as a portable copy and the updater's fallback |\n"
+        f"| `LiveAI-{tag}-full.zip` | The whole app, as a portable copy; an update reads what changed out of it |\n"
+        f"| `LiveAI-{tag}-files.json` | Every file of this version with its hash |\n"
         f"| `SHA256SUMS.txt` | Hashes of the files above |\n"
     )
     body.append(

@@ -270,6 +270,8 @@ public static class ChineseCatalog
         ["LiveAI {0} is the latest version."] = "LiveAI {0} 已是最新版本。",
         ["Looking for a newer LiveAI…"] = "正在检查更新…",
         ["LiveAI {0} is available from {1} ({2:F1} MB)."] = "有新版本 LiveAI {0}，来源 {1}（{2:F1} MB）。",
+        ["LiveAI {0} is available from {1}. Only the files that changed are downloaded."] = "有新版本 LiveAI {0}，来源 {1}；只下载发生变化的文件。",
+        ["Reading the package index…"] = "正在读取安装包索引…",
         ["LiveAI {0} is available, but only as an installer. Open the release page to download it."] =
             "有新版本 LiveAI {0}，但该版本只提供安装包，请打开发布页面下载。",
         ["Could not check for updates: {0}"] = "检查更新失败：{0}",
