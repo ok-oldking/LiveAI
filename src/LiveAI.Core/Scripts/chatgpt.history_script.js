@@ -7,16 +7,17 @@ async () => {
     const thinking = '[class~="group/activity-header"], [class~="group/agent-activity"], [data-markdown-text-tone="tertiary"]';
     const bodySelector = '.markdown, .prose, [data-markdown-text-style="assistant-message"], [data-response-body]';
     const messages = [];
-    // A small copy of a sent picture, as a data URL. The canvas is tainted when the image
-    // comes from another origin, so then the file is fetched with the page's sign-in.
+    // A copy of a sent picture, as a data URL, at most 1920 pixels across like the upload.
+    // The canvas is tainted when the image comes from another origin, so then the file is
+    // fetched with the page's sign-in.
     const thumbnail = async image => {
         const draw = (source, width, height) => {
-            const scale = Math.min(1, 480 / Math.max(width, height));
+            const scale = Math.min(1, 1920 / Math.max(width, height));
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.round(width * scale));
             canvas.height = Math.max(1, Math.round(height * scale));
             canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-            return canvas.toDataURL('image/jpeg', 0.85);
+            return canvas.toDataURL('image/jpeg', 0.92);
         };
         try {
             if (image.complete && image.naturalWidth) return draw(image, image.naturalWidth, image.naturalHeight);

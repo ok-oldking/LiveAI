@@ -161,8 +161,9 @@ public sealed class ImageViewerWindow : Window
         _missing.IsVisible = bitmap is null;
         if (bitmap is not null)
         {
-            _image.Width = bitmap.Size.Width;
-            _image.Height = bitmap.Size.Height;
+            var size = Natural(bitmap);
+            _image.Width = size.Width;
+            _image.Height = size.Height;
         }
         var several = _pictures.Count > 1;
         _previous.IsVisible = _next.IsVisible = _counter.IsVisible = several;
@@ -185,9 +186,10 @@ public sealed class ImageViewerWindow : Window
     {
         if (_image.Source is not Bitmap bitmap || _stage.Bounds.Width <= 0) { UpdateZoomLabel(); return; }
         var room = new Size(Math.Max(1, _stage.Bounds.Width - 80), Math.Max(1, _stage.Bounds.Height - 160));
-        _scale = Math.Min(1, Math.Min(room.Width / bitmap.Size.Width, room.Height / bitmap.Size.Height));
-        _offset = new Point((_stage.Bounds.Width - bitmap.Size.Width * _scale) / 2,
-                            (_stage.Bounds.Height - 56 - bitmap.Size.Height * _scale) / 2);
+        var size = Natural(bitmap);
+        _scale = Math.Min(1, Math.Min(room.Width / size.Width, room.Height / size.Height));
+        _offset = new Point((_stage.Bounds.Width - size.Width * _scale) / 2,
+                            (_stage.Bounds.Height - 56 - size.Height * _scale) / 2);
         _fitted = true;
         Apply();
     }
@@ -210,6 +212,12 @@ public sealed class ImageViewerWindow : Window
 
     private void Apply()
     {
+        // Smooth filtering when shrinking or slightly enlarging; from twice the size up the
+        // pixels are shown as squares, to look at details of a screenshot.
+        RenderOptions.SetBitmapInterpolationMode(_image,
+            _scale >= 2 ? BitmapInterpolationMode.None : BitmapInterpolationMode.HighQuality);
+        // Whole screen pixels for the picture's corner keep a 100% view from smearing between pixels.
+        _offset = new Point(Math.Round(_offset.X * RenderScaling) / RenderScaling, Math.Round(_offset.Y * RenderScaling) / RenderScaling);
         _image.RenderTransform = new MatrixTransform(Matrix.CreateScale(_scale, _scale) * Matrix.CreateTranslation(_offset.X, _offset.Y));
         UpdateZoomLabel();
     }
@@ -218,7 +226,14 @@ public sealed class ImageViewerWindow : Window
 
     private bool OverPicture(Point at) =>
         _image.Source is Bitmap bitmap
-        && new Rect(_offset, new Size(bitmap.Size.Width * _scale, bitmap.Size.Height * _scale)).Contains(at);
+        && new Rect(_offset, Natural(bitmap) * _scale).Contains(at);
+
+    /// <summary>
+    /// The picture's size with one of its pixels on one screen pixel, so 100% is sharp also
+    /// when Windows scales the display.
+    /// </summary>
+    private Size Natural(Bitmap bitmap) =>
+        new(bitmap.PixelSize.Width / RenderScaling, bitmap.PixelSize.Height / RenderScaling);
 
     private void OnPressed(object? sender, PointerPressedEventArgs e)
     {
