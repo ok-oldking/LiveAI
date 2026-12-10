@@ -413,6 +413,8 @@ public sealed partial class ReplyView : StackPanel
         var alt = node.Attributes.GetValueOrDefault("alt", "");
         var placeholder = new TextBlock { Text = $"[{(alt.Length > 0 ? alt : "image")}]", FontStyle = FontStyle.Italic, Foreground = QuoteBrush };
         var image = new Image { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
+        // Charts arrive drawn at several times their size and are shrunk to it here.
+        RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
         if (int.TryParse(node.Attributes.GetValueOrDefault("width"), out var width) && width > 0) image.MaxWidth = width;
         if (int.TryParse(node.Attributes.GetValueOrDefault("height"), out var height) && height > 0) image.MaxHeight = height;
         if (alt.Length > 0) Avalonia.Automation.AutomationProperties.SetName(image, alt);
