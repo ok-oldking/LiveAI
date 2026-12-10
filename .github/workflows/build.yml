@@ -100,6 +100,7 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: write
 
     steps:
@@ -129,6 +130,11 @@ jobs:
             dist/LiveAI-*
             dist/SHA256SUMS.txt
 
-      # No mirror upload here on purpose: mirrorchyan_release.yml is manual-only for now, so a
-      # release is published to GitHub and nothing is pushed to Mirror酱. That workflow says how to
-      # turn it on when the resource and its upload token exist.
+      - name: Trigger MirrorChyanUploading
+        if: ${{ github.repository_owner == 'ok-oldking' && !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
+          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f tag="$RELEASE_TAG"
