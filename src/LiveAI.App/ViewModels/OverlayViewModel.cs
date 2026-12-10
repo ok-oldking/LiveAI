@@ -377,7 +377,27 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (SelectedTab is not { } tab) return;
         _host.Store.Update(s => { s.ChatDestination = destination.Url; s.ChatDestinationTitle = destination.Title; });
         SetStatus(T("Opening {0}…", destination.Title));
+        ClearConversation();
         _host.Browser.RequestOpenDestination(tab.Id, destination.Url);
+    }
+
+    /// <summary>
+    /// Empty the conversation at once when another chat is opened, so the old one does not
+    /// stay on screen while the new one loads. Its messages arrive through the history load.
+    /// </summary>
+    private void ClearConversation()
+    {
+        History.Clear();
+        Prompt = "";
+        PromptPictures = [];
+        ReplyText = "";
+        ReplyHtml = "";
+        ReplyActivity = "";
+        IsReplyPending = false;
+        Links.Clear();
+        OnPropertyChanged(nameof(HasConversation));
+        OnPropertyChanged(nameof(ShowPromptBubble));
+        HistoryChanged?.Invoke();
     }
 
     /// <summary>Open the site's start page, which begins a new chat.</summary>
