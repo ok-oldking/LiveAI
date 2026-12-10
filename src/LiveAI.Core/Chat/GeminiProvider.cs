@@ -569,6 +569,14 @@ public sealed partial class GeminiProvider : IChatProvider
         }
     }
 
+    public async Task RemoveAttachmentAsync(IPage page, int fromEnd)
+    {
+        var buttons = page.Locator(AttachmentRemoveSelector);
+        var count = await buttons.CountAsync();
+        if (fromEnd < 0 || fromEnd >= count) return;
+        await buttons.Nth(count - 1 - fromEnd).EvaluateAsync("element => element.click()");
+    }
+
     private static async Task<string> ScreenshotUploadStateAsync(IPage page) =>
         await page.Locator(AttachmentPreviewSelector).EvaluateAllAsync<string?>(PageScripts.Get("gemini.attachment_state_script")) ?? "missing";
 

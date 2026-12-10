@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -54,6 +55,11 @@ public sealed partial class PictureStrip : ScrollViewer
     public static readonly StyledProperty<IReadOnlyList<string>?> SourcesProperty =
         AvaloniaProperty.Register<PictureStrip, IReadOnlyList<string>?>(nameof(Sources));
 
+    /// <summary>When set, each thumbnail gets a remove button that runs this with the picture's index.</summary>
+    public static readonly StyledProperty<ICommand?> RemoveCommandProperty =
+        AvaloniaProperty.Register<PictureStrip, ICommand?>(nameof(RemoveCommand));
+
+    private static readonly IBrush RemoveBackground = new SolidColorBrush(Color.Parse("#E62A3350"));
     private const int ThumbnailHeight = 120; // pixels decoded; shown at 56 or less
     // Prompts are drawn again whenever the conversation is reloaded; decode each picture once.
     private static readonly Dictionary<string, Bitmap> Thumbnails = new();
@@ -69,6 +75,7 @@ public sealed partial class PictureStrip : ScrollViewer
     }
 
     public IReadOnlyList<string>? Sources { get => GetValue(SourcesProperty); set => SetValue(SourcesProperty, value); }
+    public ICommand? RemoveCommand { get => GetValue(RemoveCommandProperty); set => SetValue(RemoveCommandProperty, value); }
 
     [GeneratedRegex(@"^data:image/[a-z+.-]+;base64,(.+)$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex DataUrl();
@@ -76,8 +83,10 @@ public sealed partial class PictureStrip : ScrollViewer
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property != SourcesProperty) return;
+        if (change.Property != SourcesProperty && change.Property != RemoveCommandProperty) return;
         _row.Children.Clear();
+        // Room above and to the right for the remove buttons, which overlap the corner.
+        _row.Margin = RemoveCommand is null ? default : new Thickness(0, 8, 8, 0);
         var sources = (Sources ?? []).Where(s => Thumbnail(s) is not null).ToList();
         IReadOnlyList<Func<Bitmap?>> full = sources.Select(s => (Func<Bitmap?>)(() => Decode(s, null))).ToList();
         for (var i = 0; i < sources.Count; i++)
@@ -99,7 +108,29 @@ public sealed partial class PictureStrip : ScrollViewer
             };
             var index = i;
             ChatPictures.OpensViewer(border, () => (full, index));
-            _row.Children.Add(border);
+            if (RemoveCommand is not { } remove) { _row.Children.Add(border); continue; }
+            var close = new Button
+            {
+                Width = 20, Height = 20, Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(10),
+                Background = RemoveBackground,
+                BorderBrush = new SolidColorBrush(Color.Parse("#665A78B4")),
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, -8, -8, 0),
+                Command = remove,
+                CommandParameter = index,
+                Content = new PathIcon
+                {
+                    Data = Geometry.Parse("M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z"),
+                    Width = 9, Height = 9, Foreground = Brushes.White,
+                },
+            };
+            ToolTip.SetTip(close, LiveAI.Core.Localization.Localizer.T("Remove this screenshot"));
+            _row.Children.Add(new Panel { Children = { border, close } });
         }
         IsVisible = _row.Children.Count > 0;
     }

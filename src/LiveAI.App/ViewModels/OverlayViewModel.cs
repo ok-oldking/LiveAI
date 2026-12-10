@@ -825,6 +825,19 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!StatusIsError) SetStatus("");
     }
 
+    /// <summary>Remove one waiting screenshot, by its place among <see cref="PendingPictures"/>.</summary>
+    [RelayCommand]
+    private void RemovePendingPicture(int index)
+    {
+        if (_addedScreenshotTabId is not { } tabId || index < 0 || index >= _addedPictures.Count) return;
+        if (_addedPictures.Count == 1) { ClearAttachments(); return; }
+        // Added screenshots are the last attachments in the page, in the order they were added.
+        _host.Browser.RequestRemoveAttachment(tabId, _addedPictures.Count - 1 - index);
+        _addedPictures.RemoveAt(index);
+        AttachedCount = _addedPictures.Count;
+        PendingPictures = _addedPictures.Select(DataUrl).ToList();
+    }
+
     private void ForgetAddedScreenshots(bool clearInBrowser)
     {
         if (clearInBrowser && _addedScreenshotTabId is { } tabId) _host.Browser.RequestClearAttachments(tabId);

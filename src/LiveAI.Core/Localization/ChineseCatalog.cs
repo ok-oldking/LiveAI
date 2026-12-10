@@ -15,6 +15,7 @@ public static class ChineseCatalog
         ["Lock position"] = "锁定位置",
         ["Copy code"] = "复制代码",
         ["Copied"] = "已复制",
+        ["Remove this screenshot"] = "移除这张截图",
         ["Picture"] = "图片",
         ["The picture could not be shown"] = "无法显示这张图片",
         ["Previous picture"] = "上一张",

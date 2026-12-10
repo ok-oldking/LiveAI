@@ -272,15 +272,7 @@ public sealed partial class ChatGptProvider : IChatProvider
 
     public async Task ClearAttachmentsAsync(IPage page)
     {
-        var removeButtons = page.Locator(
-            "button[aria-label=\"Remove file\"], button[aria-label=\"Remove attachment\"], button[aria-label=\"Remove image\"], " +
-            Dom.Labels("button", "移除文件", "删除文件", "移除附件", "删除附件", "移除图片", "删除图片",
-                "移除檔案", "刪除檔案", "刪除附件", "移除圖片", "刪除圖片") + ", " +
-            "button[data-testid*=\"remove\"][data-testid*=\"file\"], " +
-            "button[data-testid*=\"remove\"][data-testid*=\"attachment\"], " +
-            "[data-composer-attachments] button[aria-label^=\"Remove \"], " +
-            "[data-composer-attachments] button[aria-label^=\"移除\"], " +
-            "[data-composer-attachments] button[aria-label^=\"删除\"]");
+        var removeButtons = AttachmentRemoveButtons(page);
         var count = Math.Min(await removeButtons.CountAsync(), 20);
         for (var i = 0; i < count; i++)
         {
@@ -291,6 +283,25 @@ public sealed partial class ChatGptProvider : IChatProvider
             await page.WaitForTimeoutAsync(100);
         }
     }
+
+    public async Task RemoveAttachmentAsync(IPage page, int fromEnd)
+    {
+        var removeButtons = AttachmentRemoveButtons(page);
+        var count = await removeButtons.CountAsync();
+        if (fromEnd < 0 || fromEnd >= count) return;
+        await removeButtons.Nth(count - 1 - fromEnd).EvaluateAsync("element => element.click()");
+    }
+
+    private static ILocator AttachmentRemoveButtons(IPage page) =>
+        page.Locator(
+            "button[aria-label=\"Remove file\"], button[aria-label=\"Remove attachment\"], button[aria-label=\"Remove image\"], " +
+            Dom.Labels("button", "移除文件", "删除文件", "移除附件", "删除附件", "移除图片", "删除图片",
+                "移除檔案", "刪除檔案", "刪除附件", "移除圖片", "刪除圖片") + ", " +
+            "button[data-testid*=\"remove\"][data-testid*=\"file\"], " +
+            "button[data-testid*=\"remove\"][data-testid*=\"attachment\"], " +
+            "[data-composer-attachments] button[aria-label^=\"Remove \"], " +
+            "[data-composer-attachments] button[aria-label^=\"移除\"], " +
+            "[data-composer-attachments] button[aria-label^=\"删除\"]");
 
     private static async Task<string> ScreenshotUploadStateAsync(IPage page) =>
         await page.Locator("[data-composer-attachments]:visible, form [class*=\"group/composer-attachment\"]:visible")

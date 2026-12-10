@@ -33,6 +33,8 @@ public interface IChatProvider
     Task ClearComposerAsync(IPage page);
 
     Task ClearAttachmentsAsync(IPage page);
+    /// <summary>Remove one attachment, counted from the last one (0 is the last).</summary>
+    Task RemoveAttachmentAsync(IPage page, int fromEnd);
     Task PasteScreenshotAsync(IPage page, byte[] webp);
     /// <summary>Paste and wait until the site accepted the image; returns the attempts used.</summary>
     Task<int> UploadScreenshotAsync(IPage page, byte[] webp, bool preserve = false, int attempts = 3);

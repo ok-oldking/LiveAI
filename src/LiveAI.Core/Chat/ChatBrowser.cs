@@ -606,6 +606,15 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         catch (PlaywrightException error) { Log.Warning($"Could not remove screenshots: {error.Message}"); }
     });
 
+    /// <summary>Remove one added screenshot, counted from the last one added (0 is the last).</summary>
+    public void RequestRemoveAttachment(string tabId, int fromEnd) => Enqueue(async () =>
+    {
+        var page = FindPage(tabId);
+        if (page is null) return;
+        try { await ProviderFor(page).RemoveAttachmentAsync(page, fromEnd); }
+        catch (PlaywrightException error) { Log.Warning($"Could not remove the screenshot: {error.Message}"); }
+    });
+
     // ------------------------------------------------------------------
     // Dictation
 
