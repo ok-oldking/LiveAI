@@ -51,8 +51,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     private readonly Dictionary<string, IReadOnlyList<string>> _sentPictures = new();
 
     // Elevation warning
-    private DateTime? _elevatedSince;
-    private bool _elevationWarned;
+    private nint _elevatedWindow;
+    private DateTime _elevatedSince;
+    private readonly HashSet<nint> _elevationWarned = new();
+    // The warning text while it is on screen, so it can be taken away when its window leaves the front.
+    private string? _elevationMessage;
 
     public OverlayViewModel(AppHost host)
     {
@@ -557,11 +560,32 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void CheckElevatedForeground()
     {
-        if (!_host.Platform.Desktop.ForegroundIsElevatedAndWeAreNot()) { _elevatedSince = null; return; }
-        _elevatedSince ??= DateTime.UtcNow;
-        if (_elevationWarned || DateTime.UtcNow - _elevatedSince < TimeSpan.FromSeconds(15)) return;
-        _elevationWarned = true;
-        ShowError("The app in front runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too.", 10_000);
+        var desktop = _host.Platform.Desktop;
+        var window = desktop.ElevatedForegroundWindow();
+        if (window != _elevatedWindow)
+        {
+            _elevatedWindow = window;
+            _elevatedSince = DateTime.UtcNow;
+            DismissElevationWarning();
+        }
+        if (window == 0 || _elevationWarned.Contains(window) || DateTime.UtcNow - _elevatedSince < TimeSpan.FromSeconds(15)) return;
+        _elevationWarned.Add(window);
+
+        var title = desktop.WindowTitle(window).Trim();
+        _elevationMessage = title.Length > 0
+            ? T("\"{0}\" runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too.", title)
+            : T("The app in front runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too.");
+        RevealRequested?.Invoke();
+        SetStatus(_elevationMessage, error: true);
+        AutoHideRequested?.Invoke(10_000);
+    }
+
+    /// <summary>Take the elevation warning away if it is still the message shown.</summary>
+    private void DismissElevationWarning()
+    {
+        if (_elevationMessage is null) return;
+        if (StatusIsError && Status == _elevationMessage) SetStatus("");
+        _elevationMessage = null;
     }
 
     // ------------------------------------------------------------------

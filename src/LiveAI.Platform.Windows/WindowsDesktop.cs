@@ -56,15 +56,17 @@ public sealed class WindowsDesktop : IDesktopIntegration
 
     public bool IsElevated { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 
-    public bool ForegroundIsElevatedAndWeAreNot()
+    public nint ElevatedForegroundWindow()
     {
-        if (IsElevated) return false;
+        if (IsElevated) return 0;
         var window = Native.GetForegroundWindow();
-        if (window == 0) return false;
+        if (window == 0) return 0;
         Native.GetWindowThreadProcessId(window, out var pid);
         // A process we cannot even query is almost always elevated.
-        return pid != 0 && Native.IsProcessElevated(pid) is null or true && pid != Environment.ProcessId;
+        return pid != 0 && Native.IsProcessElevated(pid) is null or true && pid != Environment.ProcessId ? window : 0;
     }
+
+    public string WindowTitle(nint window) => Native.WindowText(window);
 
     private ChildProcessJob? _childJob;
 

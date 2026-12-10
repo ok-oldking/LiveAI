@@ -27,8 +27,10 @@ public interface IDesktopIntegration
 
     /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
     bool IsElevated { get; }
-    /// <summary>The foreground window belongs to an elevated process we cannot see keys from.</summary>
-    bool ForegroundIsElevatedAndWeAreNot();
+    /// <summary>The foreground window if it belongs to an elevated process we cannot see keys from, else 0.</summary>
+    nint ElevatedForegroundWindow();
+    /// <summary>A window's title ("" if it has none).</summary>
+    string WindowTitle(nint window);
 
     /// <summary>The mouse position in screen pixels, for the pet's gaze.</summary>
     bool TryGetCursorPosition(out int x, out int y);

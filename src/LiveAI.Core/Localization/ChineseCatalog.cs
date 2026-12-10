@@ -54,6 +54,8 @@ public static class ChineseCatalog
         ["Started a new chat"] = "已开始新对话",
         ["The app in front runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too."] =
             "前台程序以管理员身份运行，LiveAI 无法接收在其中按下的快捷键。请同样以管理员身份运行 LiveAI。",
+        ["\"{0}\" runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too."] =
+            "“{0}”以管理员身份运行，LiveAI 无法接收在其中按下的快捷键。请同样以管理员身份运行 LiveAI。",
         ["Select a chat window first"] = "请先选择对话窗口",
         ["This chat site has no voice input"] = "此对话网站不支持语音输入",
         ["Waiting for the browser to start listening…"] = "等待浏览器开始聆听…",
