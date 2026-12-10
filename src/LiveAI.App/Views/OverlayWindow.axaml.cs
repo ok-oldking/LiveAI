@@ -44,9 +44,15 @@ public partial class OverlayWindow : Window
         _geometryTimer.Tick += (_, _) => { _geometryTimer.Stop(); SaveGeometry(); };
         _viewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _viewTimer.Tick += (_, _) => UpdateView();
-        // Wait for a game that just came to the front to finish switching the display to HDR.
-        _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-        _surfaceTimer.Tick += (_, _) => { _surfaceTimer.Stop(); RefreshSurface(); };
+        // Give a game that just came to the front time to switch the display to HDR, then
+        // look again a little later in case the switch took longer.
+        _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _surfaceTimer.Tick += (_, _) =>
+        {
+            RefreshSurface();
+            if (++_surfacePasses >= 2) _surfaceTimer.Stop();
+            else _surfaceTimer.Interval = TimeSpan.FromSeconds(3);
+        };
     }
 
     public OverlayWindow(AppHost host, OverlayViewModel vm) : this()
@@ -93,8 +99,8 @@ public partial class OverlayWindow : Window
         if (TryGetPlatformHandle() is not null)
             Win32Properties.AddWndProcHookCallback(this, (nint _, uint message, nint _, nint _, ref bool _) =>
             {
-                // Display mode, HDR or composition changes.
-                if (message is WM_DISPLAYCHANGE or WM_DWMCOMPOSITIONCHANGED or WM_SETTINGCHANGE) _surfaceTimer.Start();
+                // Display mode (HDR on or off) or composition changes.
+                if (message is WM_DISPLAYCHANGE or WM_DWMCOMPOSITIONCHANGED) ScheduleSurfaceRefresh();
                 return 0;
             });
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(() =>
@@ -223,7 +229,9 @@ public partial class OverlayWindow : Window
         // everything, so the full view must not cover the window the user switched to.
         var foreground = _host.Platform.Desktop.ForegroundWindow();
         var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
-        if (foreground != _lastForeground) { _surfaceTimer.Stop(); _surfaceTimer.Start(); }
+        // A full-screen window (a game) came to the front.
+        if (switchedAway && TryGetPlatformHandle()?.Handle is { } own && _host.Platform.Desktop.FillsMonitorOf(foreground, own))
+            ScheduleSurfaceRefresh();
         _lastForeground = foreground;
 
         if (_vm.IsExpanded)
@@ -288,21 +296,30 @@ public partial class OverlayWindow : Window
         else FollowVoice();
     }
 
-    private const uint WM_SETTINGCHANGE = 0x001A, WM_DISPLAYCHANGE = 0x007E, WM_DWMCOMPOSITIONCHANGED = 0x031E;
+    private const uint WM_DISPLAYCHANGE = 0x007E, WM_DWMCOMPOSITIONCHANGED = 0x031E;
+
+    private int _surfacePasses;
+
+    private void ScheduleSurfaceRefresh()
+    {
+        _surfacePasses = 0;
+        _surfaceTimer.Stop();
+        _surfaceTimer.Interval = TimeSpan.FromSeconds(1);
+        _surfaceTimer.Start();
+    }
 
     /// <summary>
-    /// Rebuild the window's drawing surface by changing its width a pixel and back, as
-    /// hovering does when the view changes. When an HDR game takes the screen, Windows can
-    /// keep showing the small pet-only window washed out until its surface is resized.
+    /// When an HDR game takes the screen, Windows can keep showing the overlay washed out
+    /// (the pet looks pale) although it draws correctly; resizing does not help, hiding and
+    /// showing the window again does. That flickers for a frame, so it is done only after a
+    /// full-screen window came to the front or the display changed.
     /// </summary>
     private void RefreshSurface()
     {
-        // Only the pet-only view: in the others a pixel of width could reflow the text.
-        if (!IsVisible || _vm.IsContentVisible || WindowState == WindowState.Minimized || _resizeStart is not null
-            || double.IsNaN(Width)) return;
-        var width = Width;
-        Width = width + 1;
-        Dispatcher.UIThread.Post(() => { if (Width == width + 1) Width = width; }, DispatcherPriority.Render);
+        if (!IsVisible || IsActive || WindowState == WindowState.Minimized || _resizeStart is not null) return;
+        if (TryGetPlatformHandle()?.Handle is not { } handle) return;
+        Log.Info("Showing the overlay again after a full-screen or display change");
+        _host.Platform.Desktop.Redisplay(handle);
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>

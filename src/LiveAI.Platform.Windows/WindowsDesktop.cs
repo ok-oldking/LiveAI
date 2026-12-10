@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using LiveAI.Core.Platform;
 using Microsoft.Win32;
@@ -36,6 +37,26 @@ public sealed class WindowsDesktop : IDesktopIntegration
 
     public void ExcludeFromCapture(nint window, bool enabled) =>
         Native.SetWindowDisplayAffinity(window, enabled ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
+
+    public void Redisplay(nint window)
+    {
+        if (!Native.IsWindowVisible(window)) return;
+        Native.ShowWindow(window, Native.SW_HIDE);
+        Native.ShowWindow(window, Native.SW_SHOWNOACTIVATE);
+    }
+
+    private static readonly HashSet<string> ShellClasses = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+
+    public bool FillsMonitorOf(nint window, nint sameMonitorAs)
+    {
+        if (window == 0 || ShellClasses.Contains(Native.ClassName(window)) || !Native.GetWindowRect(window, out var rect)) return false;
+        var monitor = Native.MonitorFromWindow(window, Native.MONITOR_DEFAULTTONEAREST);
+        if (monitor == 0 || monitor != Native.MonitorFromWindow(sameMonitorAs, Native.MONITOR_DEFAULTTONEAREST)) return false;
+        var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(monitor, ref info)) return false;
+        var screen = info.rcMonitor;
+        return rect.Left <= screen.Left && rect.Top <= screen.Top && rect.Right >= screen.Right && rect.Bottom >= screen.Bottom;
+    }
 
     public bool IsElevated { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 

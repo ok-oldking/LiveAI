@@ -15,6 +15,15 @@ public interface IDesktopIntegration
     /// <summary>Exclude a window from screenshots and screen sharing.</summary>
     void ExcludeFromCapture(nint window, bool enabled);
 
+    /// <summary>
+    /// Hide the window and show it again without activating it, so the system composites it
+    /// anew (an HDR game coming to the front can leave a topmost window washed out).
+    /// </summary>
+    void Redisplay(nint window);
+
+    /// <summary>Whether <paramref name="window"/> fills the whole monitor <paramref name="sameMonitorAs"/> is on, as games do.</summary>
+    bool FillsMonitorOf(nint window, nint sameMonitorAs);
+
     /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
     bool IsElevated { get; }
     /// <summary>The foreground window belongs to an elevated process we cannot see keys from.</summary>
