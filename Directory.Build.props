@@ -6,5 +6,9 @@
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <Version>0.1.0</Version>
     <Product>LiveAI</Product>
+    <!-- Microsoft.Playwright ships a node binary per platform and copies every one of them
+         (~685 MB) when it cannot tell which it needs. LiveAI is Windows-only, so ask for that
+         one; the binaries come from the NuGet restore at build time, never from the repo. -->
+    <PlaywrightPlatform>win-x64</PlaywrightPlatform>
   </PropertyGroup>
 </Project>

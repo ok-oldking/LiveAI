@@ -1,0 +1,32 @@
+name: no-binaries
+
+# Build output and large binaries belong to the build, not to the repository: the history was
+# rewritten once already to remove a 600 MB Playwright driver. This keeps it from coming back.
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Reject tracked build output
+        shell: bash
+        run: |
+          if git ls-files | grep -E '(^|/)(bin|obj)/' ; then
+            echo "::error::Build output is tracked. Remove it: git rm -r --cached the paths above."
+            exit 1
+          fi
+
+      - name: Reject files over 20 MB
+        shell: bash
+        run: |
+          large=$(git ls-files -z | xargs -0 -I{} sh -c 'size=$(wc -c <"{}"); [ "$size" -gt 20971520 ] && echo "$size {}"' )
+          if [ -n "$large" ]; then
+            echo "$large"
+            echo "::error::Files over 20 MB are tracked. Download them at build time instead."
+            exit 1
+          fi

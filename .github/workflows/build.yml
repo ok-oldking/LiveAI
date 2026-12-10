@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Windows-only app: LiveAI.App targets net10.0-windows.
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # Pulls the Playwright driver (node + the JS package) and the sherpa-onnx native
+      # libraries. They are build-time downloads, which is why no binary is committed.
+      - name: Restore
+        run: dotnet restore LiveAI.slnx
+
+      - name: Build
+        run: dotnet build LiveAI.slnx --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/LiveAI.Tests/LiveAI.Tests.csproj --configuration Release --no-build --verbosity normal
+
+      # A runtime-specific publish keeps only the win-x64 native libraries. Without a RID,
+      # sherpa-onnx and Skia drop ~800 MB of Linux, macOS and Android binaries into the output.
+      - name: Publish
+        run: dotnet publish src/LiveAI.App/LiveAI.App.csproj --configuration Release --runtime win-x64 --self-contained false --output publish
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveAI-win-x64
+          path: publish
