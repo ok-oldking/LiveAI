@@ -1,5 +1,9 @@
 name: mirrorchyan_release
 
+# Uploads a stable release's packages to Mirror酱, which serves them from inside China, and from which
+# the in-app updater reads when the user has entered a CDK. The release job in build.yml triggers this
+# for the tag it just published; running it by hand takes the latest release when the tag is left empty.
+# Needs the MirrorChyanUploadToken secret and "LiveAI" registered as a resource.
 on:
   workflow_dispatch:
     inputs:
