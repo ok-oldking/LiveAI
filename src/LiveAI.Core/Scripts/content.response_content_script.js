@@ -1,12 +1,4 @@
 async element => {
-    const citationSelector = [
-        '[data-testid="webpage-citation-pill"]',
-        '[data-testid="webpage-citation-card"]',
-        'span[data-search-result-target]:has([data-testid="chatgpt-citation"])',
-        '[data-testid="chatgpt-citation"]', '[data-content-reference-start]',
-        '[data-d-component="popover-trigger"]:has([data-d-component="badge"])',
-        '[data-d-component="badge"][data-d-hoverable]'
-    ].join(',');
     const webURL = value => {
         if (typeof value !== 'string' || !value.trim()) return null;
         try {
@@ -14,85 +6,6 @@ async element => {
             return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
         } catch (_) { return null; }
     };
-    const citations = new Map();
-    // Title, snippet and site name for each cited URL, shown on hover.
-    const details = new Map();
-    const firstText = (value, keys) => {
-        for (const key of keys) {
-            const text = value[key];
-            if (typeof text === 'string' && text.trim()) return text.replace(/\s+/g, ' ').trim();
-        }
-        return '';
-    };
-    for (const node of element.querySelectorAll(citationSelector)) {
-        if (node.parentElement && node.parentElement.closest(citationSelector)) continue;
-        const label = (node.textContent || '').replace(/\s+/g, ' ').trim() || 'Source';
-        const links = new Map();
-        for (const anchor of [node, node.closest('a[href]'), ...node.querySelectorAll('a[href], [data-url], [data-href]')].filter(Boolean)) {
-            const url = webURL(anchor.getAttribute('href') || anchor.getAttribute('data-url') || anchor.getAttribute('data-href'));
-            if (url) links.set(url, (anchor.textContent || label).trim());
-        }
-        // Citation popovers can keep their source URLs in component props
-        // until opened. Read only the props near this citation, without clicks.
-        {
-            const fromProps = new Map();
-            const fiberKey = Object.keys(node).find(key => key.startsWith('__reactFiber$'));
-            let fiber = fiberKey && node[fiberKey];
-            for (let level = 0; fiber && level < 8; level++, fiber = fiber.return) {
-                const seen = new Set();
-                let budget = 250;
-                const visit = (value, depth) => {
-                    if (!value || typeof value !== 'object' || depth > 6 || budget-- <= 0
-                        || seen.has(value) || value instanceof Node) return;
-                    seen.add(value);
-                    for (const [key, child] of Object.entries(value)) {
-                        if (['url', 'href', 'source_url'].includes(key)) {
-                            const url = webURL(child);
-                            if (url) {
-                                fromProps.set(url, String(value.title || value.name || label));
-                                const info = details.get(url) || {};
-                                details.set(url, {
-                                    title: info.title || firstText(value, ['title', 'name']),
-                                    snippet: info.snippet || firstText(value, ['snippet', 'description', 'summary', 'text']),
-                                    site: info.site || firstText(value, ['attribution', 'site_name', 'siteName', 'publisher', 'source']),
-                                });
-                            }
-                        } else if (!['ref', '_owner', 'return', 'stateNode'].includes(key)) visit(child, depth + 1);
-                    }
-                };
-                visit(fiber.memoizedProps, 0);
-                if (fromProps.size || fiber.stateNode === element) break;
-            }
-            if (!links.size) for (const [url, title] of fromProps) links.set(url, title);
-        }
-        if (!links.size) {
-            // Some closed badges expose only a favicon's source domain. Link
-            // to that site's home page rather than inventing an article URL.
-            for (const image of node.querySelectorAll('[data-d-component="favicon"] img[src], img[src*="/s2/favicons"]')) {
-                try {
-                    const favicon = new URL(image.getAttribute('src'), element.ownerDocument.baseURI);
-                    const domain = favicon.searchParams.get('domain') || favicon.searchParams.get('domain_url');
-                    if (!domain) continue;
-                    const site = new URL(domain.includes('://') ? domain : `https://${domain}`);
-                    if (['http:', 'https:'].includes(site.protocol)) links.set(site.origin + '/', label);
-                } catch (_) {}
-            }
-        }
-        if (!links.size) {
-            const chat = new URL(element.ownerDocument.URL);
-            // Some closed popovers expose no source URL. Make the badge open
-            // the original conversation, where its sources can be inspected.
-            if (chat.protocol === 'https:' && ['chatgpt.com', 'www.chatgpt.com'].includes(chat.hostname)
-                && chat.pathname.startsWith('/c/')) links.set(chat.href, `${label} (ChatGPT)`);
-        }
-        for (const [url, title] of links) {
-            const visibleLabel = title.includes(label) ? title : `${label} · ${title}`;
-            // Different closed badges can share the same conversation URL.
-            // URL-only deduplication must not discard the later source names.
-            const key = `${url}\n${visibleLabel}`;
-            if (!citations.has(key)) citations.set(key, {url, label: visibleLabel});
-        }
-    }
     const clone = element.cloneNode(true);
     const liveAll = element.querySelectorAll('*');
     const cloneAll = clone.querySelectorAll('*');
@@ -647,13 +560,5 @@ async element => {
     const tidy = value => value.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     result.text = tidy(result.text);
     result.speech = tidy(result.speech);
-    if (citations.size) {
-        result.html += '<p>' + Array.from(citations.values(), ({url, label}) => {
-            const info = details.get(url) || {};
-            const extra = ['title', 'snippet', 'site'].filter(key => info[key])
-                .map(key => ` data-live-gpt-${key}="${escape(info[key].slice(0, 400))}"`).join('');
-            return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer"${extra}>${escape(label)}</a>`;
-        }).join(' · ') + '</p>';
-    }
     return result;
 }

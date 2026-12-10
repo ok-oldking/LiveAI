@@ -54,6 +54,7 @@ public partial class OverlayWindow : Window
         vm.RevealRequested += Reveal;
         vm.HistoryChanged += () => Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         vm.AutoHideRequested += ScheduleAutoHide;
+        AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
         // Give focus back to the app the user typed from, but only if the overlay still has it:
         // a send can take seconds, and the user may have switched windows meanwhile.
         vm.RestoreFocusRequested += () => { if (IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };

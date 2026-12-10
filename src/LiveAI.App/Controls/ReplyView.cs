@@ -4,10 +4,13 @@ using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace LiveAI.App.Controls;
 
@@ -20,6 +23,9 @@ public sealed partial class ReplyView : StackPanel
 {
     public static readonly StyledProperty<string?> HtmlProperty = AvaloniaProperty.Register<ReplyView, string?>(nameof(Html));
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<ReplyView, string?>(nameof(Text));
+    /// <summary>Raised, bubbling, when the user clicks a link in the reply; the host opens it.</summary>
+    public static readonly RoutedEvent<LinkClickedEventArgs> LinkClickedEvent =
+        RoutedEvent.Register<ReplyView, LinkClickedEventArgs>(nameof(LinkClicked), RoutingStrategies.Bubble);
 
     private static readonly FontFamily Monospace = new("Cascadia Mono, Consolas, monospace");
     private static readonly IBrush CodeBackground = new SolidColorBrush(Color.Parse("#B3050A1C"));
@@ -44,6 +50,12 @@ public sealed partial class ReplyView : StackPanel
 
     public string? Html { get => GetValue(HtmlProperty); set => SetValue(HtmlProperty, value); }
     public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
+
+    public event EventHandler<LinkClickedEventArgs>? LinkClicked
+    {
+        add => AddHandler(LinkClickedEvent, value);
+        remove => RemoveHandler(LinkClickedEvent, value);
+    }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -498,10 +510,19 @@ public sealed partial class ReplyView : StackPanel
     // ------------------------------------------------------------------
     // Inlines
 
-    private sealed record InlineStyle(bool Bold, bool Italic, bool Code, bool Link, bool Strike)
+    private sealed record InlineStyle(bool Bold, bool Italic, bool Code, bool Link, bool Strike, string? Href = null)
     {
         public static InlineStyle Normal { get; } = new(false, false, false, false, false);
     }
+
+    /// <summary>The text of a link, carrying the web address it opens.</summary>
+    private sealed class LinkRun(string text, string url) : Run(text)
+    {
+        public string Url { get; } = url;
+    }
+
+    private static string? WebUrl(string? href) =>
+        Uri.TryCreate(href, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : null;
 
     private static List<Inline> CollectInlines(IEnumerable<Node> nodes, InlineStyle style)
     {
@@ -518,7 +539,7 @@ public sealed partial class ReplyView : StackPanel
             var text = Whitespace().Replace(node.Text!, " ");
             if (text.Length == 0) return;
             if (text == " " && (inlines.Count == 0 || inlines[^1] is LineBreak)) return;
-            inlines.Add(Styled(new Run(text), style));
+            inlines.Add(Styled(style.Href is { } href ? new LinkRun(text, href) : new Run(text), style));
             return;
         }
         switch (node.Tag)
@@ -535,7 +556,7 @@ public sealed partial class ReplyView : StackPanel
             "strong" or "b" => style with { Bold = true },
             "em" or "i" => style with { Italic = true },
             "code" or "kbd" or "samp" => style with { Code = true },
-            "a" => style with { Link = true },
+            "a" => style with { Link = true, Href = WebUrl(node.Attributes.GetValueOrDefault("href")) ?? style.Href },
             "del" or "s" => style with { Strike = true },
             _ => style,
         };
@@ -582,7 +603,46 @@ public sealed partial class ReplyView : StackPanel
         var block = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
         block.Inlines ??= [];
         block.Inlines.AddRange(inlines);
+        if (inlines.Any(i => i is LinkRun))
+        {
+            // A SelectableTextBlock takes the pointer for selecting, so links are found by hit
+            // testing: a click that selected nothing, on a link's text, opens it.
+            block.PointerMoved += (_, e) => block.Cursor = LinkAt(block, e.GetPosition(block)) is null ? null : HandCursor;
+            block.PointerExited += (_, _) => block.Cursor = null;
+            block.AddHandler(PointerReleasedEvent, (_, e) =>
+            {
+                if (e.InitialPressMouseButton != MouseButton.Left || block.SelectionStart != block.SelectionEnd) return;
+                if (LinkAt(block, e.GetPosition(block)) is not { } link) return;
+                block.FindAncestorOfType<ReplyView>()?.RaiseEvent(new LinkClickedEventArgs(LinkClickedEvent, link.Url));
+                e.Handled = true;
+            }, RoutingStrategies.Bubble, handledEventsToo: true);
+        }
         return block;
+    }
+
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+
+    private static LinkRun? LinkAt(SelectableTextBlock block, Point point)
+    {
+        if (block.Inlines is not { } inlines) return null;
+        var hit = block.TextLayout.HitTestPoint(point - new Point(block.Padding.Left, block.Padding.Top));
+        if (!hit.IsInside) return null;
+        var index = hit.CharacterHit.FirstCharacterIndex;
+        // Character positions in the layout: a run counts its text, a line break a new line,
+        // and an embedded picture one place.
+        var start = 0;
+        foreach (var inline in inlines)
+        {
+            var length = inline switch
+            {
+                Run run => run.Text?.Length ?? 0,
+                LineBreak => Environment.NewLine.Length,
+                _ => 1,
+            };
+            if (index >= start && index < start + length) return inline as LinkRun;
+            start += length;
+        }
+        return null;
     }
 
     private static void AppendText(Node node, StringBuilder text)
@@ -593,4 +653,9 @@ public sealed partial class ReplyView : StackPanel
         foreach (var child in node.Children) AppendText(child, text);
         if (node.Tag is "div" or "p" or "li" or "tr" && text.Length > 0 && text[^1] != '\n') text.Append('\n');
     }
+}
+
+public sealed class LinkClickedEventArgs(RoutedEvent routedEvent, string url) : RoutedEventArgs(routedEvent)
+{
+    public string Url { get; } = url;
 }
