@@ -7,13 +7,41 @@ async () => {
     const thinking = '[class~="group/activity-header"], [class~="group/agent-activity"], [data-markdown-text-tone="tertiary"]';
     const bodySelector = '.markdown, .prose, [data-markdown-text-style="assistant-message"], [data-response-body]';
     const messages = [];
+    // A small copy of a sent picture, as a data URL. The canvas is tainted when the image
+    // comes from another origin, so then the file is fetched with the page's sign-in.
+    const thumbnail = async image => {
+        const draw = (source, width, height) => {
+            const scale = Math.min(1, 480 / Math.max(width, height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(width * scale));
+            canvas.height = Math.max(1, Math.round(height * scale));
+            canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+            return canvas.toDataURL('image/jpeg', 0.85);
+        };
+        try {
+            if (image.complete && image.naturalWidth) return draw(image, image.naturalWidth, image.naturalHeight);
+        } catch (_) {}
+        try {
+            const response = await fetch(image.currentSrc || image.src, {credentials: 'include'});
+            if (response.ok) {
+                const bitmap = await createImageBitmap(await response.blob());
+                return draw(bitmap, bitmap.width, bitmap.height);
+            }
+        } catch (_) {}
+        return null;
+    };
     for (const unit of document.querySelectorAll(`${userSelector}, ${assistantSelector}`)) {
         if (unit.parentElement && unit.parentElement.closest(`${userSelector}, ${assistantSelector}`)) continue;
         if (unit.matches(userSelector)) {
             const bubble = unit.querySelector('.whitespace-pre-wrap') || unit;
             const text = (bubble.innerText || bubble.textContent || '').trim();
-            const images = [...unit.querySelectorAll('img')].filter(image => (image.naturalWidth || image.width) >= 32).length;
-            if (text || images) messages.push({role: 'user', text, html: '', images});
+            const shown = [...unit.querySelectorAll('img')].filter(image => (image.naturalWidth || image.width) >= 32);
+            const pictures = [];
+            for (const image of shown.slice(0, 8)) {
+                const picture = await thumbnail(image);
+                if (picture) pictures.push(picture);
+            }
+            if (text || shown.length) messages.push({role: 'user', text, html: '', images: shown.length, pictures});
             continue;
         }
         const bodies = [...unit.querySelectorAll(bodySelector)].filter(body => !body.closest(thinking));

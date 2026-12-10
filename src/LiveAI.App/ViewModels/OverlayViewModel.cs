@@ -40,10 +40,15 @@ public sealed partial class OverlayViewModel : ObservableObject
     private CancellationTokenSource? _startCancel;
     // With local recording the screenshot taken at the press waits here until the text is sent.
     private byte[]? _dictationScreenshot;
+    // The screenshot taken at the press, kept to show with the prompt once it is sent.
+    private byte[]? _dictationPicture;
     private bool _localDictation;
 
     // Screenshots the user added with the add-screenshot shortcut.
     private string? _addedScreenshotTabId;
+    private readonly List<byte[]> _addedPictures = [];
+    // Pictures of prompts sent from here, by prompt text, for when the page cannot give them back.
+    private readonly Dictionary<string, IReadOnlyList<string>> _sentPictures = new();
 
     // Elevation warning
     private DateTime? _elevatedSince;
@@ -94,6 +99,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
     [ObservableProperty] private string _browserStatus = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble))] private string _prompt = "";
+    /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
+    [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] private string _replyActivity = "";
@@ -399,8 +406,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         var earlier = prompt is null ? promptIndex : promptIndex - 1;
 
         History.Clear();
-        foreach (var message in messages.Take(earlier)) History.Add(message);
+        foreach (var message in messages.Take(earlier)) History.Add(WithPictures(message));
         Prompt = prompt?.Text ?? "";
+        PromptPictures = prompt is null ? [] : WithPictures(prompt).Pictures ?? [];
         ReplyText = reply?.Text ?? "";
         ReplyHtml = reply?.Html ?? "";
         ReplyActivity = "";
@@ -411,13 +419,19 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!IsBusy && !IsDictating && !StatusIsError) SetStatus("");
     }
 
+    /// <summary>A prompt the page shows with pictures it could not hand over gets the ones sent from here.</summary>
+    private ChatMessage WithPictures(ChatMessage message) =>
+        message is { IsUser: true, Images: > 0, Pictures: null or { Count: 0 } } && _sentPictures.TryGetValue(message.Text.Trim(), out var sent)
+            ? message with { Pictures = sent }
+            : message;
+
     /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
     public event Action? HistoryChanged;
 
     /// <summary>Keep the finished exchange visible above the next one.</summary>
     private void ArchiveCurrentExchange()
     {
-        if (Prompt.Length > 0) History.Add(new ChatMessage("user", Prompt));
+        if (Prompt.Length > 0) History.Add(new ChatMessage("user", Prompt, Images: PromptPictures.Count, Pictures: PromptPictures));
         if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
@@ -580,6 +594,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _startCancel = null;
         _dictationScreenshotAttached = false;
         _dictationScreenshot = null;
+        _dictationPicture = null;
         _localDictation = local;
         Dictation = DictationPhase.Starting;
         SetStatus(local ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
@@ -605,6 +620,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus(T("Dictation cancelled"));
             return;
         }
+        _dictationPicture = screenshot;
         if (local)
         {
             _dictationScreenshot = screenshot;
@@ -695,6 +711,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var heldFor = DateTime.UtcNow - _pressedAt;
         var screenshotAttached = _dictationScreenshotAttached;
         var pendingScreenshot = _dictationScreenshot;
+        var attachedPicture = _dictationPicture;
         ResetDictation();
         if (!success)
         {
@@ -715,7 +732,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         if (_sendOnFinish && !wasCancelled && !restart && effectiveLength >= MinVoiceSendCharacters)
-            _ = SendAsync(recognized, fromDictation: true, screenshotAttached, pendingScreenshot);
+            _ = SendAsync(recognized, fromDictation: true, screenshotAttached, pendingScreenshot, attachedPicture);
         else if (!restart) AutoHideRequested?.Invoke(6_000);
 
         if (restart) _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
@@ -728,6 +745,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _startCancel = null;
         _dictationScreenshotAttached = false;
         _dictationScreenshot = null;
+        _dictationPicture = null;
     }
 
     // ------------------------------------------------------------------
@@ -751,8 +769,9 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError(T("Could not capture screenshot: {0}", error.Message));
             return;
         }
-        if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; }
+        if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; _addedPictures.Clear(); }
         AttachedCount++;
+        _addedPictures.Add(screenshot);
         _addedScreenshotTimer.Stop();
         _addedScreenshotTimer.Start();
         Log.Info($"Adding screenshot source={source.Key} tab={tab.Id} count={AttachedCount}");
@@ -781,6 +800,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (clearInBrowser && _addedScreenshotTabId is { } tabId) _host.Browser.RequestClearAttachments(tabId);
         _addedScreenshotTabId = null;
         AttachedCount = 0;
+        _addedPictures.Clear();
         _addedScreenshotTimer.Stop();
     }
 
@@ -796,7 +816,8 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private bool CanSend() => ComposerText.Trim().Length > 0;
 
-    private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null)
+    private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
+        byte[]? attachedPicture = null)
     {
         text = text.Trim();
         if (SelectedTab is not { } tab) { ShowError("Select a chat window first"); return; }
@@ -820,8 +841,20 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
+        var pictures = new List<byte[]>();
+        if (withAdded) pictures.AddRange(_addedPictures);
+        if (screenshot is not null) pictures.Add(screenshot);
+        else if (screenshotAttached && attachedPicture is not null) pictures.Add(attachedPicture);
+        var shown = pictures.Select(bytes => "data:image/webp;base64," + Convert.ToBase64String(bytes)).ToList();
+        if (shown.Count > 0)
+        {
+            if (_sentPictures.Count >= 20) _sentPictures.Clear();
+            _sentPictures[text] = shown;
+        }
+
         ArchiveCurrentExchange();
         Prompt = text;
+        PromptPictures = shown;
         ReplyText = "";
         ReplyHtml = "";
         ReplyActivity = T("Sending…");

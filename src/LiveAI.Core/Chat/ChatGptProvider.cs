@@ -686,7 +686,9 @@ public sealed partial class ChatGptProvider : IChatProvider
     {
         var found = await page.EvaluateAsync<JsonElement>(HistoryScript);
         return found.Items()
-            .Select(item => new ChatMessage(item.Str("role"), item.Str("text"), item.Str("html"), (int)(item.Num("images") ?? 0)))
+            .Select(item => new ChatMessage(item.Str("role"), item.Str("text"), item.Str("html"), (int)(item.Num("images") ?? 0),
+                item.Items("pictures").Select(p => p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "")
+                    .Where(p => p.Length > 0).ToList()))
             .ToList();
     }
 
