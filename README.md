@@ -96,6 +96,11 @@ Publishing a stable release uploads its installer and full package to the mirror
 notes, from `.github/workflows/mirrorchyan_release.yml` and `mirrorchyan_release_note.yml`. Both need
 the `MirrorChyanUploadToken` Actions secret; without it they fail and the GitHub release is unaffected.
 
+To try the mirror against the real API, put a CDK in `mirror-cdk.local.txt` in the repository root —
+one key per line, gitignored — or in `LIVEAI_MIRROR_CDK`, and run `dotnet test --filter MirrorCdkCheck
+-l "console;verbosity=detailed"`. It skips without one. Each query that carries a CDK counts against
+that key's daily downloads.
+
 ## Architecture
 
 ```

@@ -1,0 +1,90 @@
+using System.Net.Http.Headers;
+using LiveAI.Core.Updates;
+using Xunit.Abstractions;
+
+namespace LiveAI.Tests;
+
+/// <summary>
+/// The mirror source against the real Mirror酱 API, with a real CDK. CI never runs this: it needs a
+/// CDK, which comes from <c>mirror-cdk.local.txt</c> in the repository root (gitignored, one key per
+/// line) or from <c>LIVEAI_MIRROR_CDK</c>, and the test skips when there is neither.
+/// <code>
+/// dotnet test --filter MirrorCdkCheck -l "console;verbosity=detailed"
+/// </code>
+/// Every query carrying a CDK counts against that key's daily downloads, so one run uses one key.
+/// </summary>
+public class MirrorCdkCheck(ITestOutputHelper output)
+{
+    private const string CdkFileName = "mirror-cdk.local.txt";
+
+    [SkippableFact]
+    public async Task Ask_the_real_mirror_about_LiveAI()
+    {
+        var cdk = FindCdk();
+        Skip.If(cdk is null, $"No CDK: put one in {CdkFileName} or LIVEAI_MIRROR_CDK.");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("LiveAI", "0.1.0"));
+        var mirror = new MirrorChyan(() => cdk, http);
+
+        MirrorRelease release;
+        try
+        {
+            release = await mirror.FetchLatestAsync(AppUpdateService.MirrorResourceId, "v0.0.1");
+        }
+        catch (InvalidOperationException error)
+        {
+            // The mirror answered and said no. What matters is that the answer reached the user as a
+            // sentence they can act on, not as a bare error code.
+            output.WriteLine($"Mirror酱 refused: {error.Message}");
+            Assert.DoesNotContain("returned error", error.Message);
+            Assert.NotEqual("", error.Message.Trim());
+            return;
+        }
+
+        output.WriteLine($"version={release.VersionName} channel={release.Channel} " +
+                         $"incremental={release.IsIncremental} size={release.FileSize} url={(release.Url is null ? "none" : "yes")}");
+        Assert.NotEqual("", release.Version);
+
+        if (release.Url is null)
+        {
+            output.WriteLine("No download link: the CDK does not cover this resource, or there is no release yet.");
+            return;
+        }
+
+        // A link did come back, so check the thing the range update depends on: that whatever serves it
+        // answers range requests. This is the one part no local test can stand in for.
+        if (release.IsIncremental)
+        {
+            output.WriteLine("The mirror sent an incremental package, which is downloaded whole.");
+            return;
+        }
+
+        var file = await HttpRemoteFile.OpenAsync(http, release.Url);
+        output.WriteLine($"Ranges work: {file.Length} bytes, read the first 4 as " +
+                         $"{Convert.ToHexString(await file.ReadAsync(0, 4))}");
+        Assert.True(file.Length > 0);
+
+        var index = await ZipIndex.ReadAsync(file);
+        output.WriteLine($"{index.Entries.Count} entries, last is {index.Entries[^1].Name}");
+        Assert.NotNull(index.Find(AppFileManifest.FileName));
+    }
+
+    /// <summary>The first key in the local file, or the environment variable.</summary>
+    private static string? FindCdk()
+    {
+        var fromEnvironment = Environment.GetEnvironmentVariable("LIVEAI_MIRROR_CDK")?.Trim();
+        if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment;
+
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var path = Path.Combine(directory.FullName, CdkFileName);
+            if (!File.Exists(path)) continue;
+            return File.ReadLines(path)
+                .Select(line => line.Trim())
+                .FirstOrDefault(line => line.Length > 0 && !line.StartsWith('#'));
+        }
+
+        return null;
+    }
+}

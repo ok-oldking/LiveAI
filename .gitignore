@@ -7,3 +7,7 @@ TestResults/
 dist/
 installer/ChineseSimplified.isl
 release_notes.md
+
+# Local-only, never committed: test credentials such as Mirror酱 CDKs.
+*.local.txt
+*.local.json
