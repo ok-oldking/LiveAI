@@ -20,6 +20,7 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _focusTimer;
     private readonly DispatcherTimer _geometryTimer;
     private readonly DispatcherTimer _viewTimer;
+    private readonly DispatcherTimer _surfaceTimer;
     private (int X, int Y)? _lastCursor;
     private nint _lastForeground;
     private DateTime _attentionUntil;
@@ -43,6 +44,9 @@ public partial class OverlayWindow : Window
         _geometryTimer.Tick += (_, _) => { _geometryTimer.Stop(); SaveGeometry(); };
         _viewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _viewTimer.Tick += (_, _) => UpdateView();
+        // Wait for a game that just came to the front to finish switching the display to HDR.
+        _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _surfaceTimer.Tick += (_, _) => { _surfaceTimer.Stop(); RefreshSurface(); };
     }
 
     public OverlayWindow(AppHost host, OverlayViewModel vm) : this()
@@ -86,6 +90,13 @@ public partial class OverlayWindow : Window
         ChatsMenu.Opening += (_, _) => _vm.RefreshDestinations();
         PositionChanged += (_, _) => _geometryTimer.Start();
         SizeChanged += KeepBottomEdge;
+        if (TryGetPlatformHandle() is not null)
+            Win32Properties.AddWndProcHookCallback(this, (nint _, uint message, nint _, nint _, ref bool _) =>
+            {
+                // Display mode, HDR or composition changes.
+                if (message is WM_DISPLAYCHANGE or WM_DWMCOMPOSITIONCHANGED or WM_SETTINGCHANGE) _surfaceTimer.Start();
+                return 0;
+            });
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(() =>
         {
             BuildModelMenu();
@@ -212,6 +223,7 @@ public partial class OverlayWindow : Window
         // everything, so the full view must not cover the window the user switched to.
         var foreground = _host.Platform.Desktop.ForegroundWindow();
         var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
+        if (foreground != _lastForeground) { _surfaceTimer.Stop(); _surfaceTimer.Start(); }
         _lastForeground = foreground;
 
         if (_vm.IsExpanded)
@@ -274,6 +286,23 @@ public partial class OverlayWindow : Window
         Pet.IsHitTestVisible = !expanded;
         if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         else FollowVoice();
+    }
+
+    private const uint WM_SETTINGCHANGE = 0x001A, WM_DISPLAYCHANGE = 0x007E, WM_DWMCOMPOSITIONCHANGED = 0x031E;
+
+    /// <summary>
+    /// Rebuild the window's drawing surface by changing its width a pixel and back, as
+    /// hovering does when the view changes. When an HDR game takes the screen, Windows can
+    /// keep showing the small pet-only window washed out until its surface is resized.
+    /// </summary>
+    private void RefreshSurface()
+    {
+        // Only the pet-only view: in the others a pixel of width could reflow the text.
+        if (!IsVisible || _vm.IsContentVisible || WindowState == WindowState.Minimized || _resizeStart is not null
+            || double.IsNaN(Width)) return;
+        var width = Width;
+        Width = width + 1;
+        Dispatcher.UIThread.Post(() => { if (Width == width + 1) Width = width; }, DispatcherPriority.Render);
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
