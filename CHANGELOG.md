@@ -3,6 +3,13 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.1.2
+
+- Updating through Mirror酱 downloaded the whole package instead of reading the changed files out of
+  it: the mirror's download links carry no file name, and the updater decided whether a package could
+  be read a piece at a time by looking for `.zip` in the URL. It now tries, and falls back to the whole
+  download when that does not work. An update over the mirror costs what changed, as it does on GitHub.
+
 ## v0.1.1
 
 - The updater names itself to GitHub on every request. Without that header GitHub's API answers 403,

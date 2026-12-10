@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Product>LiveAI</Product>
     <!-- Microsoft.Playwright ships a node binary per platform and copies every one of them
          (~685 MB) when it cannot tell which it needs. LiveAI is Windows-only, so ask for that
