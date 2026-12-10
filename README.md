@@ -90,8 +90,11 @@ start — and a failure anywhere undoes the whole update. Settings, logs and the
 With a Mirror酱 CDK entered in the same place, updates come from [Mirror酱](https://mirrorchyan.com)
 instead, which is reachable from China; GitHub takes over whenever the mirror cannot be reached. When
 the mirror offers an incremental package of its own, that is downloaded as it comes; until it has
-built one, its copy of the full package is range-read just like GitHub's. Stable releases are uploaded
-to the mirror when the repository has the `MirrorChyanUploadToken` Actions secret configured.
+built one, its copy of the full package is range-read just like GitHub's.
+
+Publishing a stable release uploads its installer and full package to the mirror and syncs the release
+notes, from `.github/workflows/mirrorchyan_release.yml` and `mirrorchyan_release_note.yml`. Both need
+the `MirrorChyanUploadToken` Actions secret; without it they fail and the GitHub release is unaffected.
 
 ## Architecture
 
