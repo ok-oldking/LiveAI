@@ -13,6 +13,15 @@ internal static class Program
         var configIndex = Array.IndexOf(args, "--config-dir");
         if (configIndex >= 0 && configIndex + 1 < args.Length) LiveAI.Core.AppPaths.ConfigDirectory = Path.GetFullPath(args[configIndex + 1]);
 
+        // Started by an in-app update: the old instance still owns the single-instance mutex and has
+        // its files open, so wait for it before taking the mutex or deleting what it left behind.
+        var waitIndex = Array.IndexOf(args, Services.AppRestart.WaitPidArgument);
+        if (waitIndex >= 0 && waitIndex + 1 < args.Length && int.TryParse(args[waitIndex + 1], out var previousPid))
+            Services.AppRestart.WaitForExit(previousPid, TimeSpan.FromSeconds(30));
+
+        // Delete the *.old files of a previous update before anything is loaded from this folder.
+        LiveAI.Core.Updates.AppUpdateService.CleanupAfterUpdate(AppContext.BaseDirectory);
+
         // One LiveAI at a time: two would fight over the browser profile and the shortcuts.
         using var instance = new Mutex(initiallyOwned: true, @"Local\LiveAI.SingleInstance." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(LiveAI.Core.AppPaths.ConfigDirectory.ToLowerInvariant())))[..16], out var first);
         if (!first) return 0;

@@ -1,0 +1,44 @@
+name: mirrorchyan_release
+
+# Uploads a published release's packages to Mirror酱, which serves them from inside China.
+#
+# HELD BACK ON PURPOSE: nothing triggers this. LiveAI can already update *from* the mirror (Settings →
+# About → Updates, with a CDK), but no release is pushed *to* it yet. To turn it on, add the
+# MirrorChyanUploadToken secret, register "LiveAI" as a resource, and run this workflow by hand once;
+# then, if it should happen on every release, add this step to the release job in build.yml:
+#
+#     - run: gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload, e.g. v1.2.3. Empty means the latest release.
+        default: ''
+        required: false
+
+jobs:
+  mirrorchyan:
+    if: ${{ github.repository_owner == 'ok-oldking' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The installer is the per-architecture download; the update package is architecture-neutral.
+          - arch: x64
+            filename: 'LiveAI-*-setup.exe'
+          - arch: ''
+            filename: 'LiveAI-*-update.7z'
+    steps:
+      - uses: MirrorChyan/uploading-action@v1
+        with:
+          filetype: latest-release
+          filename: ${{ matrix.filename }}
+          mirrorchyan_rid: LiveAI
+          tag: ${{ inputs.tag }}
+          os: win
+          arch: ${{ matrix.arch }}
+          owner: ok-oldking
+          repo: LiveAI
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          upload_token: ${{ secrets.MirrorChyanUploadToken }}

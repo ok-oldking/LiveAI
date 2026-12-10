@@ -178,6 +178,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             ?? Pets.FirstOrDefault();
         PetIdleMode = PetIdleModes.FirstOrDefault(m => m.Value == S.PetIdleMode) ?? PetIdleModes[0];
         PetIdleSeconds = S.PetIdleSeconds;
+        LoadUpdates();
         _loading = false;
         RefreshVoiceStatus();
     }

@@ -1,49 +1,151 @@
 name: build
 
+# Push a tag such as v1.2.3 to publish a release. Every other push and pull request only builds and
+# tests; a manual run builds the packages and keeps them as workflow artifacts.
 on:
   push:
     branches: [master]
+    tags: ['v*']
   pull_request:
-    branches: [master]
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
 jobs:
   build:
+    name: Build and test
     # Windows-only app: LiveAI.App targets net10.0-windows.
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: '10.0.x'
+          # Pinned SDK = pinned runtime, so an update package never carries an unplanned runtime change.
+          global-json-file: global.json
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      # Pulls the Playwright driver (node + the JS package) and the sherpa-onnx native
-      # libraries. They are build-time downloads, which is why no binary is committed.
-      - name: Restore
-        run: dotnet restore LiveAI.slnx
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME.TrimStart('v', 'V')
+          } else {
+            [xml]$props = Get-Content -Raw Directory.Build.props
+            $base = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
+            $version = "$base-ci.$env:GITHUB_RUN_NUMBER"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $version"
 
-      - name: Build
-        run: dotnet build LiveAI.slnx --configuration Release --no-restore
+      - name: Check changelog entry
+        if: github.ref_type == 'tag'
+        run: python .github/scripts/generate_release_notes.py --tag "$env:GITHUB_REF_NAME" --output release_notes.md --require-changelog
+        shell: pwsh
 
-      - name: Test
-        run: dotnet test tests/LiveAI.Tests/LiveAI.Tests.csproj --configuration Release --no-build --verbosity normal
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+          # Simplified Chinese wizard text, from Inno Setup's own repository (English if this fails).
+          try {
+            Invoke-WebRequest -UseBasicParsing -OutFile installer/ChineseSimplified.isl `
+              -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/ChineseSimplified.isl'
+          } catch {
+            Write-Warning "Chinese installer translation not downloaded: $_"
+          }
 
-      # A runtime-specific publish keeps only the win-x64 native libraries. Without a RID,
-      # sherpa-onnx and Skia drop ~800 MB of Linux, macOS and Android binaries into the output.
-      - name: Publish
-        run: dotnet publish src/LiveAI.App/LiveAI.App.csproj --configuration Release --runtime win-x64 --self-contained false --output publish
+      - name: Fetch previous release file list
+        id: base
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The update package holds only the files that changed since the latest published release.
+          $tags = gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 20 --json tagName --jq '.[].tagName'
+          $prev = @($tags | Where-Object { $_ -and $_ -ne $env:GITHUB_REF_NAME })[0]
+          if (-not $prev) { Write-Host 'No previous release; this build has no update package.'; exit 0 }
+          $dir = Join-Path $env:RUNNER_TEMP 'base'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          gh release download $prev --repo $env:GITHUB_REPOSITORY --pattern 'LiveAI-*-files.json' --dir $dir
+          $manifest = Get-ChildItem $dir -Filter '*-files.json' | Select-Object -First 1
+          if (-not $manifest) { Write-Host "No file list in $prev."; exit 0 }
+          Write-Host "Diffing against $prev"
+          "manifest=$($manifest.FullName)" >> $env:GITHUB_OUTPUT
+          exit 0  # a failed "gh release download" above must not fail the step
 
-      - name: Upload app
+      - name: Build packages
+        shell: pwsh
+        run: ./tools/build-release.ps1 -Version '${{ steps.version.outputs.version }}' -BaseManifest '${{ steps.base.outputs.manifest }}'
+
+      - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: LiveAI-win-x64
-          path: publish
+          name: liveai-${{ steps.version.outputs.version }}
+          path: |
+            dist/LiveAI-*
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          name: liveai-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Generate release notes
+        run: python3 .github/scripts/generate_release_notes.py --tag "$RELEASE_TAG" --output release_notes.md
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: LiveAI ${{ github.ref_name }}
+          body_path: release_notes.md
+          # Only a plain vX.Y.Z tag is a stable release; the in-app updater ignores prereleases.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/LiveAI-*
+            dist/SHA256SUMS.txt
+
+      # No mirror upload here on purpose: mirrorchyan_release.yml is manual-only for now, so a
+      # release is published to GitHub and nothing is pushed to Mirror酱. That workflow says how to
+      # turn it on when the resource and its upload token exist.

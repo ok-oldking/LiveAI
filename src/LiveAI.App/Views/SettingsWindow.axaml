@@ -423,6 +423,37 @@
               <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Updates'}" />
+                    <TextBlock Classes="caption" Classes.error="{Binding UpdateFailed}" Text="{Binding UpdateStatus}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Command="{Binding CheckUpdateCommand}" Content="{l:Tr 'Check now'}" />
+                    <Button Command="{Binding InstallUpdateCommand}" Content="{l:Tr 'Update'}"
+                            IsVisible="{Binding UpdateAvailable}"
+                            ToolTip.Tip="{l:Tr 'Downloads only the files that changed since this version'}" />
+                    <Button Command="{Binding RestartForUpdateCommand}" Content="{l:Tr 'Restart'}" IsVisible="{Binding UpdateReady}" />
+                  </StackPanel>
+                </Grid>
+                <ProgressBar Value="{Binding UpdatePercent}" Maximum="100" Height="4" IsVisible="{Binding UpdateInProgress}" />
+                <ScrollViewer MaxHeight="150" IsVisible="{Binding UpdateNotes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <SelectableTextBlock Classes="caption" Text="{Binding UpdateNotes}" TextWrapping="Wrap" />
+                </ScrollViewer>
+                <Button Command="{Binding OpenReleasePageCommand}" Content="{l:Tr 'Open the release page'}"
+                        HorizontalAlignment="Left" IsVisible="{Binding UpdateAvailable}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="label" Text="{l:Tr 'Check for updates automatically'}" />
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Check for updates automatically'}" Grid.Column="1" IsChecked="{Binding CheckUpdates}" />
+                </Grid>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="label" Text="{l:Tr 'Mirror酱 CDK'}" />
+                  <TextBox AutomationProperties.Name="{l:Tr 'Mirror酱 CDK'}" Text="{Binding MirrorCdk}" PasswordChar="•"
+                           PlaceholderText="{l:Tr 'Optional; a faster download inside China'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'With a CDK, updates come from Mirror酱, which is reachable from China. LiveAI falls back to GitHub whenever the mirror cannot be reached.'}" />
+                </StackPanel>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Settings folder'}" />
                     <TextBlock Classes="caption" Text="{Binding ConfigFolder}" />
                   </StackPanel>

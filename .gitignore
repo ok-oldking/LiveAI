@@ -4,3 +4,6 @@ obj/
 .vs/
 TestResults/
 .cache/
+dist/
+installer/ChineseSimplified.isl
+release_notes.md

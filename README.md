@@ -47,12 +47,48 @@ dotnet run --project src/LiveAI.App
 dotnet run --project src/LiveAI.App -- --snapshot shots --config-dir demo-config
 ```
 
+## Releasing
+
+`tools/build-release.ps1` builds everything a release carries into `dist\`. It needs 7-Zip, and Inno
+Setup 6 unless you pass `-SkipSetup`.
+
+```powershell
+./tools/build-release.ps1 -Version 0.1.1 -BaseManifest dist-previous/LiveAI-v0.1.0-files.json
+```
+
+| File | What it is |
+| --- | --- |
+| `LiveAI-v<ver>-setup.exe` | The installer, for a new install or an upgrade |
+| `LiveAI-v<ver>-update.7z` | Only the files that changed since the previous release — what the in-app updater downloads |
+| `LiveAI-v<ver>-full.7z` | The whole app: a portable copy, and the updater's fallback |
+| `LiveAI-v<ver>-files.json` | Every file of this version with its hash; the next release diffs against it |
+| `SHA256SUMS.txt` | Hashes of the files above |
+
+Add a `## vX.Y.Z` section to `CHANGELOG.md` and push the matching tag: `.github/workflows/build.yml`
+builds the packages, writes the release notes from that section, and publishes the release. The build
+downloads the previous release's `files.json` to work out what changed, so a typical update package is
+a few hundred KB against a 100 MB app. Any other push only builds and tests.
+
+### Updating in place
+
+LiveAI updates itself from **Settings → About → Updates**. It takes the small update package and checks
+every file the package does not contain against the installed copy by hash, so skipping releases is
+safe: when one does not match, it downloads the full package instead. Files are swapped while the app
+runs — each one is moved aside to `*.old` and deleted on the next start — and a failure anywhere undoes
+the whole update. Settings, logs and the browser profile live in `%APPDATA%\LiveAI` and are never touched.
+
+With a Mirror酱 CDK entered in the same place, updates come from
+[Mirror酱](https://mirrorchyan.com) instead, which is reachable from China; GitHub takes over whenever
+the mirror cannot be reached. Uploading releases *to* the mirror is not switched on yet — see
+`.github/workflows/mirrorchyan_release.yml`.
+
 ## Architecture
 
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
     Chat/                   ChatGPT and Gemini drivers (Playwright), ChatBrowser worker, page scripts
+    Updates/                In-app update: GitHub and Mirror酱 sources, file manifests, applying
     Voice/                  audio.cpp server, streaming LocalVoice, sentence splitting, TTS text cleanup
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog

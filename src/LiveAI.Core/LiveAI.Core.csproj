@@ -10,6 +10,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+    <!-- Unpacks the 7z update packages the release build produces. -->
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LiveAI.Tests" />

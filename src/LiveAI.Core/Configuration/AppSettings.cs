@@ -61,6 +61,11 @@ public sealed class AppSettings
     public string SttDownloadSource { get; set; } = "";
     public string SttInputDevice { get; set; } = "";
 
+    /// <summary>Check GitHub for a newer LiveAI shortly after each start.</summary>
+    public bool CheckUpdates { get; set; } = true;
+    /// <summary>Mirror酱 CDK. With one set, updates come from the mirror, which is reachable from China.</summary>
+    public string MirrorCdk { get; set; } = "";
+
     public string AudiocppInstallation { get; set; } = "";
     public string AudiocppModelPath { get; set; } = "";
     public int AudiocppGpuIndex { get; set; }
@@ -80,6 +85,7 @@ public sealed class AppSettings
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
+        MirrorCdk = (MirrorCdk ?? "").Trim();
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
         if (RecordingBackend is not ("web" or "sherpa")) RecordingBackend = d.RecordingBackend;
