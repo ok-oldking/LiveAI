@@ -30,7 +30,11 @@ public class MirrorCdkCheck(ITestOutputHelper output)
         MirrorRelease release;
         try
         {
-            release = await mirror.FetchLatestAsync(AppUpdateService.MirrorResourceId, "v0.0.1");
+            // The installed version we claim to be: the mirror answers with a delta when it holds the
+            // pair. LIVEAI_MIRROR_FROM asks as a version that is actually on the mirror.
+            var from = Environment.GetEnvironmentVariable("LIVEAI_MIRROR_FROM") ?? "v0.0.1";
+            output.WriteLine($"asking as {from}");
+            release = await mirror.FetchLatestAsync(AppUpdateService.MirrorResourceId, from);
         }
         catch (InvalidOperationException error)
         {
