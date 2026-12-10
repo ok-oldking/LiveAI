@@ -44,15 +44,9 @@ public partial class OverlayWindow : Window
         _geometryTimer.Tick += (_, _) => { _geometryTimer.Stop(); SaveGeometry(); };
         _viewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _viewTimer.Tick += (_, _) => UpdateView();
-        // Give a game that just came to the front time to switch the display to HDR, then
-        // look again a little later in case the switch took longer.
-        _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _surfaceTimer.Tick += (_, _) =>
-        {
-            RefreshSurface();
-            if (++_surfacePasses >= 2) _surfaceTimer.Stop();
-            else _surfaceTimer.Interval = TimeSpan.FromSeconds(3);
-        };
+        // Give a game that just came to the front time to switch the display to HDR.
+        _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _surfaceTimer.Tick += (_, _) => { _surfaceTimer.Stop(); RefreshSurface(); };
     }
 
     public OverlayWindow(AppHost host, OverlayViewModel vm) : this()
@@ -298,28 +292,28 @@ public partial class OverlayWindow : Window
 
     private const uint WM_DISPLAYCHANGE = 0x007E, WM_DWMCOMPOSITIONCHANGED = 0x031E;
 
-    private int _surfacePasses;
-
     private void ScheduleSurfaceRefresh()
     {
-        _surfacePasses = 0;
         _surfaceTimer.Stop();
-        _surfaceTimer.Interval = TimeSpan.FromSeconds(1);
         _surfaceTimer.Start();
     }
 
     /// <summary>
     /// When an HDR game takes the screen, Windows can keep showing the overlay washed out
     /// (the pet looks pale) although it draws correctly; resizing does not help, hiding and
-    /// showing the window again does. That flickers for a frame, so it is done only after a
-    /// full-screen window came to the front or the display changed.
+    /// showing the window again does. The window stays hidden for a moment, as in the test
+    /// that fixed it, so it blinks: this is done only after a full-screen window came to the
+    /// front or the display changed.
     /// </summary>
     private void RefreshSurface()
     {
         if (!IsVisible || IsActive || WindowState == WindowState.Minimized || _resizeStart is not null) return;
         if (TryGetPlatformHandle()?.Handle is not { } handle) return;
         Log.Info("Showing the overlay again after a full-screen or display change");
-        _host.Platform.Desktop.Redisplay(handle);
+        var desktop = _host.Platform.Desktop;
+        desktop.SetShownWithoutActivating(handle, false);
+        // Not if the overlay was hidden meanwhile (auto-hide, the tray).
+        DispatcherTimer.RunOnce(() => { if (IsVisible) desktop.SetShownWithoutActivating(handle, true); }, TimeSpan.FromMilliseconds(150));
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>

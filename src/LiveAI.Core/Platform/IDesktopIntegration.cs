@@ -16,10 +16,11 @@ public interface IDesktopIntegration
     void ExcludeFromCapture(nint window, bool enabled);
 
     /// <summary>
-    /// Hide the window and show it again without activating it, so the system composites it
-    /// anew (an HDR game coming to the front can leave a topmost window washed out).
+    /// Hide the window, or show it again without activating it, behind the UI framework's
+    /// back. Hiding and showing makes the system composite the window anew (an HDR game
+    /// coming to the front can leave a topmost window washed out).
     /// </summary>
-    void Redisplay(nint window);
+    void SetShownWithoutActivating(nint window, bool shown);
 
     /// <summary>Whether <paramref name="window"/> fills the whole monitor <paramref name="sameMonitorAs"/> is on, as games do.</summary>
     bool FillsMonitorOf(nint window, nint sameMonitorAs);
