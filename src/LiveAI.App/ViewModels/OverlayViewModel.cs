@@ -101,6 +101,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble))] private string _prompt = "";
     /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
     [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
+    /// <summary>The screenshots added with the shortcut and not sent yet, as data URLs.</summary>
+    [ObservableProperty] private IReadOnlyList<string> _pendingPictures = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] private string _replyActivity = "";
@@ -792,13 +794,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; _addedPictures.Clear(); }
         AttachedCount++;
         _addedPictures.Add(screenshot);
+        PendingPictures = _addedPictures.Select(DataUrl).ToList();
         _addedScreenshotTimer.Stop();
         _addedScreenshotTimer.Start();
         Log.Info($"Adding screenshot source={source.Key} tab={tab.Id} count={AttachedCount}");
         _host.Browser.RequestAddScreenshot(tab.Id, screenshot);
-        SetStatus(T("Screenshot added ({0} attached)", AttachedCount));
+        // The pictures show above the message box, so no status line is needed.
+        SetStatus("");
         AutoHideRequested?.Invoke(4_000);
     }
+
+    private static string DataUrl(byte[] webp) => "data:image/webp;base64," + Convert.ToBase64String(webp);
 
     private bool HasAddedScreenshots(string tabId) => AttachedCount > 0 && _addedScreenshotTabId == tabId;
 
@@ -813,7 +819,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ClearAttachments() => ForgetAddedScreenshots(clearInBrowser: true);
+    private void ClearAttachments()
+    {
+        ForgetAddedScreenshots(clearInBrowser: true);
+        if (!StatusIsError) SetStatus("");
+    }
 
     private void ForgetAddedScreenshots(bool clearInBrowser)
     {
@@ -821,6 +831,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _addedScreenshotTabId = null;
         AttachedCount = 0;
         _addedPictures.Clear();
+        PendingPictures = [];
         _addedScreenshotTimer.Stop();
     }
 
@@ -865,7 +876,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
         else if (screenshotAttached && attachedPicture is not null) pictures.Add(attachedPicture);
-        var shown = pictures.Select(bytes => "data:image/webp;base64," + Convert.ToBase64String(bytes)).ToList();
+        var shown = pictures.Select(DataUrl).ToList();
         if (shown.Count > 0)
         {
             if (_sentPictures.Count >= 20) _sentPictures.Clear();

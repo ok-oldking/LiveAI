@@ -279,6 +279,8 @@
 
         <!-- Reading progress and status. -->
         <StackPanel Grid.Row="2" Spacing="4" Margin="6,6,6,6">
+          <!-- Screenshots added with the shortcut, waiting to be sent; click one to view it. -->
+          <c:PictureStrip Sources="{Binding PendingPictures}" HorizontalAlignment="Left" />
           <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1" Value="{Binding ReadingProgress}"
                        IsVisible="{Binding IsReading}" Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF" />
           <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" FontSize="12"
