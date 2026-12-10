@@ -5,11 +5,13 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using static LiveAI.Core.Localization.Localizer;
 using Avalonia.VisualTree;
 
 namespace LiveAI.App.Controls;
@@ -238,16 +240,22 @@ public sealed partial class ReplyView : StackPanel
         AppendText(node, text);
         var language = node.Attributes.GetValueOrDefault("data-live-gpt-language")
                        ?? node.Attributes.GetValueOrDefault("data-language", "");
+        var source = text.ToString().TrimEnd('\n');
         var code = new SelectableTextBlock
         {
-            Text = text.ToString().TrimEnd('\n'),
+            Text = source,
             FontFamily = Monospace,
             FontSize = 13,
             TextWrapping = TextWrapping.NoWrap,
         };
         var content = new StackPanel { Spacing = 4 };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         if (language.Length > 0)
-            content.Children.Add(new TextBlock { Text = language, FontSize = 11, Foreground = QuoteBrush });
+            header.Children.Add(new TextBlock { Text = language, FontSize = 11, Foreground = QuoteBrush, VerticalAlignment = VerticalAlignment.Center });
+        var copy = CopyButton(source);
+        Grid.SetColumn(copy, 1);
+        header.Children.Add(copy);
+        content.Children.Add(header);
         content.Children.Add(new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -255,6 +263,30 @@ public sealed partial class ReplyView : StackPanel
             Content = code,
         });
         return new Border { Background = CodeBackground, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10), Child = content };
+    }
+
+    private static readonly Geometry CheckGeometry = Geometry.Parse("M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z");
+
+    private static Button CopyButton(string text)
+    {
+        var copyGeometry = Application.Current?.FindResource("IconCopy") as Geometry;
+        var icon = new PathIcon { Data = copyGeometry, Width = 13, Height = 13 };
+        var button = new Button
+        {
+            Classes = { "icon" },
+            Width = 26, Height = 26, Margin = new Thickness(0, -4, -6, 0),
+            Content = icon,
+        };
+        ToolTip.SetTip(button, T("Copy code"));
+        button.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(button)?.Clipboard is not { } clipboard) return;
+            await clipboard.SetTextAsync(text);
+            icon.Data = CheckGeometry;
+            ToolTip.SetTip(button, T("Copied"));
+            DispatcherTimer.RunOnce(() => { icon.Data = copyGeometry; ToolTip.SetTip(button, T("Copy code")); }, TimeSpan.FromSeconds(1.5));
+        };
+        return button;
     }
 
     private static Control List(Node node)

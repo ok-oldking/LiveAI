@@ -13,6 +13,8 @@ public static class ChineseCatalog
         ["Projects and recent chats"] = "项目和最近对话",
         ["Hide the overlay when idle"] = "空闲时隐藏悬浮窗",
         ["Lock position"] = "锁定位置",
+        ["Copy code"] = "复制代码",
+        ["Copied"] = "已复制",
         ["Settings"] = "设置",
         ["Hide to tray"] = "隐藏到托盘",
         ["Ask about what is on your screen"] = "询问屏幕上的内容",
