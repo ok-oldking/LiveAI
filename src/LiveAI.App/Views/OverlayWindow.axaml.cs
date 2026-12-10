@@ -55,6 +55,7 @@ public partial class OverlayWindow : Window
         vm.HistoryChanged += () => Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         vm.AutoHideRequested += ScheduleAutoHide;
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
+        AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
         // Give focus back to the app the user typed from, but only if the overlay still has it:
         // a send can take seconds, and the user may have switched windows meanwhile.
         vm.RestoreFocusRequested += () => { if (IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };
@@ -170,7 +171,7 @@ public partial class OverlayWindow : Window
     private void TryAutoHide()
     {
         if (!_vm.AutoHide || !IsVisible) return;
-        if (!_vm.CanAutoHide || IsPointerOver || IsActive) { ScheduleAutoHide(3_000); return; }
+        if (!_vm.CanAutoHide || IsPointerOver || IsActive || ImageViewerWindow.IsOpen) { ScheduleAutoHide(3_000); return; }
         Hide();
     }
 
@@ -240,7 +241,8 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ChatsMenu.IsOpen || ModelMenu.IsOpen || SourcePicker.IsDropDownOpen || _vm.ComposerText.Trim().Length > 0;
+        ChatsMenu.IsOpen || ModelMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
     {

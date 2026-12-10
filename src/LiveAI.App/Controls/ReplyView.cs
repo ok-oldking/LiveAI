@@ -416,6 +416,7 @@ public sealed partial class ReplyView : StackPanel
         if (int.TryParse(node.Attributes.GetValueOrDefault("width"), out var width) && width > 0) image.MaxWidth = width;
         if (int.TryParse(node.Attributes.GetValueOrDefault("height"), out var height) && height > 0) image.MaxHeight = height;
         if (alt.Length > 0) Avalonia.Automation.AutomationProperties.SetName(image, alt);
+        ChatPictures.OpensViewer(image, () => ReplyPictures(image));
 
         if (Images.TryGetValue(source, out var cached)) { image.Source = cached; return image; }
         if (RasterDataUrl().Match(source) is { Success: true } data)
@@ -439,6 +440,17 @@ public sealed partial class ReplyView : StackPanel
             return panel;
         }
         return placeholder;
+    }
+
+    /// <summary>The pictures of the reply <paramref name="clicked"/> is in, to go through in the viewer.</summary>
+    private static (IReadOnlyList<Func<Bitmap?>> Pictures, int Index) ReplyPictures(Image clicked)
+    {
+        if (clicked.Source is not Bitmap) return ([], 0);
+        Visual root = clicked.FindAncestorOfType<ReplyView>() ?? (Visual)clicked;
+        var images = root.GetVisualDescendants().OfType<Image>().Where(i => i.Source is Bitmap).ToList();
+        if (!images.Contains(clicked)) images = [clicked];
+        var pictures = images.Select(i => { var bitmap = (Bitmap)i.Source!; return (Func<Bitmap?>)(() => bitmap); }).ToList();
+        return (pictures, images.IndexOf(clicked));
     }
 
     private static async Task LoadAsync(Uri url, string key, Image image, Control placeholder)
