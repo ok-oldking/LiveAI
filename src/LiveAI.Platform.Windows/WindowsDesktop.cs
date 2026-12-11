@@ -38,9 +38,6 @@ public sealed class WindowsDesktop : IDesktopIntegration
     public void ExcludeFromCapture(nint window, bool enabled) =>
         Native.SetWindowDisplayAffinity(window, enabled ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
 
-    public void SetShownWithoutActivating(nint window, bool shown) =>
-        Native.ShowWindow(window, shown ? Native.SW_SHOWNOACTIVATE : Native.SW_HIDE);
-
     private static readonly HashSet<string> ShellClasses = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
     public bool FillsMonitorOf(nint window, nint sameMonitorAs)

@@ -46,7 +46,7 @@ public partial class OverlayWindow : Window
         _viewTimer.Tick += (_, _) => UpdateView();
         // Give a game that just came to the front time to switch the display to HDR.
         _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _surfaceTimer.Tick += (_, _) => { _surfaceTimer.Stop(); RefreshSurface(); };
+        _surfaceTimer.Tick += (_, _) => { _surfaceTimer.Stop(); WidenForAMoment(); };
     }
 
     public OverlayWindow(AppHost host, OverlayViewModel vm) : this()
@@ -90,13 +90,6 @@ public partial class OverlayWindow : Window
         ChatsMenu.Opening += (_, _) => _vm.RefreshDestinations();
         PositionChanged += (_, _) => _geometryTimer.Start();
         SizeChanged += KeepBottomEdge;
-        if (TryGetPlatformHandle() is not null)
-            Win32Properties.AddWndProcHookCallback(this, (nint _, uint message, nint _, nint _, ref bool _) =>
-            {
-                // Display mode (HDR on or off) or composition changes.
-                if (message is WM_DISPLAYCHANGE or WM_DWMCOMPOSITIONCHANGED) ScheduleSurfaceRefresh();
-                return 0;
-            });
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(() =>
         {
             BuildModelMenu();
@@ -225,7 +218,10 @@ public partial class OverlayWindow : Window
         var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
         // A full-screen window (a game) came to the front.
         if (switchedAway && TryGetPlatformHandle()?.Handle is { } own && _host.Platform.Desktop.FillsMonitorOf(foreground, own))
-            ScheduleSurfaceRefresh();
+        {
+            _surfaceTimer.Stop();
+            _surfaceTimer.Start();
+        }
         _lastForeground = foreground;
 
         if (_vm.IsExpanded)
@@ -290,30 +286,21 @@ public partial class OverlayWindow : Window
         else FollowVoice();
     }
 
-    private const uint WM_DISPLAYCHANGE = 0x007E, WM_DWMCOMPOSITIONCHANGED = 0x031E;
-
-    private void ScheduleSurfaceRefresh()
-    {
-        _surfaceTimer.Stop();
-        _surfaceTimer.Start();
-    }
-
     /// <summary>
-    /// When an HDR game takes the screen, Windows can keep showing the overlay washed out
-    /// (the pet looks pale) although it draws correctly; resizing does not help, hiding and
-    /// showing the window again does. The window stays hidden for a moment, as in the test
-    /// that fixed it, so it blinks: this is done only after a full-screen window came to the
-    /// front or the display changed.
+    /// When an HDR game takes the screen, Windows can keep showing the pet-only window washed
+    /// out until hovering opens the subtitles, which widens the window by hundreds of pixels.
+    /// Widen it the same way for a moment, without showing the subtitles: the added part is
+    /// transparent. A pixel's resize or hiding and showing the window did not help.
     /// </summary>
-    private void RefreshSurface()
+    private void WidenForAMoment()
     {
-        if (!IsVisible || IsActive || WindowState == WindowState.Minimized || _resizeStart is not null) return;
-        if (TryGetPlatformHandle()?.Handle is not { } handle) return;
-        Log.Info("Showing the overlay again after a full-screen or display change");
-        var desktop = _host.Platform.Desktop;
-        desktop.SetShownWithoutActivating(handle, false);
-        // Not if the overlay was hidden meanwhile (auto-hide, the tray).
-        DispatcherTimer.RunOnce(() => { if (IsVisible) desktop.SetShownWithoutActivating(handle, true); }, TimeSpan.FromMilliseconds(150));
+        if (!IsVisible || _vm.IsContentVisible || WindowState == WindowState.Minimized || _resizeStart is not null
+            || double.IsNaN(Width)) return;
+        var width = Width;
+        Log.Info("Widening the pet-only overlay for a moment after a full-screen window came to the front");
+        Width = Math.Max(width, 520);
+        // Not if the view changed meanwhile (hovering opened the subtitles).
+        DispatcherTimer.RunOnce(() => { if (!_vm.IsContentVisible && _resizeStart is null) Width = width; }, TimeSpan.FromMilliseconds(150));
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
