@@ -44,6 +44,10 @@ public sealed partial class ChatGptProvider : IChatProvider
         @"(?:reached|hit|exceeded)[^.!?\n]{0,120}\blimit\b" +
         @"|\b(?:usage|message|rate) limit (?:reached|exceeded)\b" +
         @"|\bout of (?:usage|credits)\b" +
+        // A conversation that is too long: "You've reached the maximum length for this conversation".
+        @"|\bmaximum (?:length|context)\b[^.!?\n]{0,60}\bconversation\b" +
+        @"|(?:对话|對話|聊天).{0,20}(?:最大长度|最大長度|长度上限|長度上限)" +
+        @"|(?:最大长度|最大長度|长度上限|長度上限).{0,20}(?:对话|對話|聊天)" +
         @"|\b(?:no|not enough|insufficient) credits\b" +
         @"|(?:已达到|已達到|已达|已達|达到|達到|超出|超过|超過).{0,60}(?:上限|限额|限額)" +
         @"|(?:额度|額度|次数|次數|点数|點數).{0,20}(?:用尽|用盡|不足)",
