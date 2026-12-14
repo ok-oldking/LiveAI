@@ -1,4 +1,4 @@
-﻿# Builds LiveAI (Debug) and then starts it.
+﻿# Builds LiveAI (Debug) and then starts it elevated (UAC).
 # Used by the "LiveAI (Dev)" desktop shortcut:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\run-dev.ps1
 # -NoStart builds without launching (for checking the script).
@@ -32,4 +32,4 @@ if ($NoStart) {
     exit 0
 }
 
-Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
+Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -Verb RunAs
