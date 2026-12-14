@@ -315,6 +315,67 @@ async element => {
         pre.appendChild(code);
         row.replaceWith(pre);
     }
+    // Other snippet cards put the copy button below the snippet (or beside a label, with the
+    // snippet on the next line), and the snippet may be a plain paragraph instead of code.
+    const visibleText = node => {
+        const copy = node.cloneNode(true);
+        copy.querySelectorAll('button, [role="button"], svg, [aria-hidden="true"]').forEach(n => n.remove());
+        return (copy.textContent || '').trim();
+    };
+    // A card holds blocks only: a paragraph with a button inside its text is no card.
+    const isSmallCard = node => node && node !== clone && clone.contains(node)
+        && node.children.length <= 4
+        && !Array.from(node.childNodes).some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())
+        && !node.querySelector('pre, code-block, [data-markdown-copy="code-block"], table, img, ul, ol, h1, h2, h3, h4, h5, h6')
+        && visibleText(node).length <= 400;
+    const snippetPre = text => {
+        const pre = clone.ownerDocument.createElement('pre');
+        const code = clone.ownerDocument.createElement('code');
+        code.textContent = text;
+        pre.appendChild(code);
+        return pre;
+    };
+    for (const button of Array.from(clone.querySelectorAll('button'))) {
+        if (!clone.contains(button) || !(button.textContent || '').trim()) continue;
+        // The whole reply sits in [data-markdown-copy="contents"], so name the copy kinds to skip.
+        if (button.closest('a, pre, code-block, [data-markdown-copy="code-block"], [data-markdown-copy="exclude"], table')) continue;
+        // The card: the nearest small ancestor holding inline code, else one holding text.
+        let card = null;
+        let textCard = null;
+        for (let node = button.parentElement, depth = 0; node && depth < 4 && isSmallCard(node); node = node.parentElement, depth++) {
+            if (node.querySelector('code')) { card = node; break; }
+            if (!textCard && visibleText(node)) textCard = node;
+        }
+        if (card) {
+            const codes = Array.from(card.querySelectorAll('code'));
+            const holders = Array.from(card.children).filter(child =>
+                ['P', 'DIV'].includes(child.tagName) && child.querySelector('code'));
+            // Only blocks that are nothing but the code turn into the code block; labels stay.
+            const pure = holders.filter(child => visibleText(child) === codes
+                .filter(code => child === code || child.contains(code)).map(code => code.textContent.trim()).join(''));
+            if (pure.length) {
+                const pureCodes = codes.filter(code => pure.some(child => child === code || child.contains(code)));
+                pure[0].replaceWith(snippetPre(pureCodes.map(code => code.textContent.trim()).join('\n')));
+                pure.slice(1).forEach(child => child.remove());
+                continue;
+            }
+        }
+        if (textCard) {
+            const blocks = Array.from(textCard.children).filter(child =>
+                !child.contains(button) && child !== button && visibleText(child));
+            if (blocks.length !== 1 || !['P', 'DIV'].includes(blocks[0].tagName)) continue;
+            blocks[0].replaceWith(snippetPre(visibleText(blocks[0])));
+        }
+    }
+    // A paragraph that is nothing but one inline code span (a command such as
+    // "/way Darkshore 38.2 41") is a snippet meant to be copied: show it as a code block.
+    for (const para of Array.from(clone.querySelectorAll('p'))) {
+        if (!clone.contains(para) || para.closest('li, td, th, blockquote, pre')) continue;
+        const codes = para.querySelectorAll('code');
+        if (codes.length !== 1) continue;
+        const text = codes[0].textContent.trim();
+        if (text && visibleText(para) === text) para.replaceWith(snippetPre(text));
+    }
     // KaTeX draws formulas for the eye only (hidden from screen readers) and keeps the TeX
     // source beside them. Show that source as code: it survives the reduction intact.
     for (const math of clone.querySelectorAll('.katex')) {

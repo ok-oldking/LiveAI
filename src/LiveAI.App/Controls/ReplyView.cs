@@ -248,20 +248,30 @@ public sealed partial class ReplyView : StackPanel
             FontSize = 13,
             TextWrapping = TextWrapping.NoWrap,
         };
-        var content = new StackPanel { Spacing = 4 };
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        if (language.Length > 0)
-            header.Children.Add(new TextBlock { Text = language, FontSize = 11, Foreground = QuoteBrush, VerticalAlignment = VerticalAlignment.Center });
-        var copy = CopyButton(source);
-        Grid.SetColumn(copy, 1);
-        header.Children.Add(copy);
-        content.Children.Add(header);
-        content.Children.Add(new ScrollViewer
+        var scroller = new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = code,
-        });
+        };
+        var copy = CopyButton(source);
+        Grid.SetColumn(copy, 1);
+        Control content;
+        if (language.Length > 0)
+        {
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            header.Children.Add(new TextBlock { Text = language, FontSize = 11, Foreground = QuoteBrush, VerticalAlignment = VerticalAlignment.Center });
+            header.Children.Add(copy);
+            content = new StackPanel { Spacing = 4, Children = { header, scroller } };
+        }
+        else
+        {
+            // No label to show: an empty header row would leave a blank line above the code,
+            // so the copy button sits beside the code's first line instead.
+            copy.VerticalAlignment = VerticalAlignment.Top;
+            copy.Margin = new Thickness(8, -4, -6, -4);
+            content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { scroller, copy } };
+        }
         return new Border { Background = CodeBackground, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 10), Child = content };
     }
 
