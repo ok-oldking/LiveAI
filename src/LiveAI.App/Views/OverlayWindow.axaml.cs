@@ -20,7 +20,6 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _focusTimer;
     private readonly DispatcherTimer _geometryTimer;
     private readonly DispatcherTimer _viewTimer;
-    private readonly DispatcherTimer _surfaceTimer;
     private (int X, int Y)? _lastCursor;
     private nint _lastForeground;
     private DateTime _attentionUntil;
@@ -44,9 +43,6 @@ public partial class OverlayWindow : Window
         _geometryTimer.Tick += (_, _) => { _geometryTimer.Stop(); SaveGeometry(); };
         _viewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _viewTimer.Tick += (_, _) => UpdateView();
-        // Give a game that just came to the front time to switch the display to HDR.
-        _surfaceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _surfaceTimer.Tick += (_, _) => { _surfaceTimer.Stop(); WidenForAMoment(); };
     }
 
     public OverlayWindow(AppHost host, OverlayViewModel vm) : this()
@@ -216,12 +212,6 @@ public partial class OverlayWindow : Window
         // everything, so the full view must not cover the window the user switched to.
         var foreground = _host.Platform.Desktop.ForegroundWindow();
         var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
-        // A full-screen window (a game) came to the front.
-        if (switchedAway && TryGetPlatformHandle()?.Handle is { } own && _host.Platform.Desktop.FillsMonitorOf(foreground, own))
-        {
-            _surfaceTimer.Stop();
-            _surfaceTimer.Start();
-        }
         _lastForeground = foreground;
 
         if (_vm.IsExpanded)
@@ -284,23 +274,6 @@ public partial class OverlayWindow : Window
         Pet.IsHitTestVisible = !expanded;
         if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         else FollowVoice();
-    }
-
-    /// <summary>
-    /// When an HDR game takes the screen, Windows can keep showing the pet-only window washed
-    /// out until hovering opens the subtitles, which widens the window by hundreds of pixels.
-    /// Widen it the same way for a moment, without showing the subtitles: the added part is
-    /// transparent. A pixel's resize or hiding and showing the window did not help.
-    /// </summary>
-    private void WidenForAMoment()
-    {
-        if (!IsVisible || _vm.IsContentVisible || WindowState == WindowState.Minimized || _resizeStart is not null
-            || double.IsNaN(Width)) return;
-        var width = Width;
-        Log.Info("Widening the pet-only overlay for a moment after a full-screen window came to the front");
-        Width = Math.Max(width, 520);
-        // Not if the view changed meanwhile (hovering opened the subtitles).
-        DispatcherTimer.RunOnce(() => { if (!_vm.IsContentVisible && _resizeStart is null) Width = width; }, TimeSpan.FromMilliseconds(150));
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
