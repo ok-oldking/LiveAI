@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
@@ -21,10 +22,13 @@ public partial class OverlayWindow
 
     private void WirePickers()
     {
+        // Avalonia creates the presenter before Opening. Bind its collection up front.
+        var promptItems = new ObservableCollection<MenuItem>();
+        _promptMenu.ItemsSource = promptItems;
         PromptButton.Flyout = _promptMenu;
         _promptMenu.Opening += (_, _) =>
         {
-            _promptMenu.Items.Clear();
+            promptItems.Clear();
             foreach (var prompt in _vm.PromptChoices)
             {
                 var item = new MenuItem
@@ -33,7 +37,7 @@ public partial class OverlayWindow
                     ToggleType = MenuItemToggleType.Radio, IsChecked = _vm.SelectedPrompt == prompt
                 };
                 item.Click += (_, _) => _vm.SelectedPrompt = prompt;
-                _promptMenu.Items.Add(item);
+                promptItems.Add(item);
             }
         };
 
