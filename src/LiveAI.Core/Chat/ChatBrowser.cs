@@ -294,9 +294,10 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         await BeginChatAsync(page, provider);
     }
 
-    internal async Task BeginChatAsync(IPage page, IChatProvider provider)
+    internal async Task BeginChatAsync(IPage page, IChatProvider provider, ChatProject? project = null)
     {
         ResetChat(page);
+        _openingProject = project;
         _retriedHome = false;
         await NavigateHomeAsync(page, provider);
     }
@@ -306,6 +307,7 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         _page = page;
         _session = null;
         _openingProvider = null;
+        _openingProject = null;
         _openingMarker = null;
         _pendingPromptRecord = null;
         _awaitingOpeningReply = false;
@@ -324,7 +326,7 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         try
         {
             // Always navigate, even if Chromium restored a supported conversation.
-            await page.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
+            await page.GotoAsync(_openingProject?.Id ?? provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
             await SyncFocusEmulationAsync();
             _openingProvider = provider;
             _nextLoginCheck = 0;
@@ -336,6 +338,10 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
             OpeningFailed?.Invoke("Could not open the chat. Try New chat again.");
         }
     }
+
+    private bool IsOpeningTarget(IChatProvider provider, string url) =>
+        provider.IsNewChatUrl(url) && (_openingProject == null ? !ChatProviders.IsProjectUrl(url)
+            : new Uri(url).GetLeftPart(UriPartial.Path).TrimEnd('/') == _openingProject.Id);
 
     // Poll on the worker so sign-in can take as long as needed and Show browser still works.
     // Do not expose a session to hotkeys, dictation or screenshots until the site accepts the prompt.
@@ -366,13 +372,13 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
             return;
         }
         // Sign-in can redirect back to a conversation. Never type into it.
-        if (signedIn == true && !provider.IsNewChatUrl(page.Url) && !_retriedHome)
+        if (signedIn == true && !IsOpeningTarget(provider, page.Url) && !_retriedHome)
         {
             _retriedHome = true;
             await NavigateHomeAsync(page, provider);
             return;
         }
-        if (signedIn != true || !await provider.IsNewChatReadyAsync(page))
+        if (signedIn != true || !IsOpeningTarget(provider, page.Url) || !await provider.IsNewChatReadyAsync(page))
         {
             if (Environment.TickCount64 < _readyDeadline) return;
             _openingProvider = null;
@@ -382,11 +388,11 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
 
         // A timeout after clicking Send is ambiguous. Never submit a second copy automatically.
         _openingProvider = null;
-        await FinishOpeningAsync(page, provider, _options);
+        await FinishOpeningAsync(page, provider, _options, project: _openingProject);
     }
 
     private async Task FinishOpeningAsync(IPage page, IChatProvider provider, BrowserOptions options,
-        string? recentKey = null, IReadOnlyList<ChatMessage>? history = null)
+        string? recentKey = null, IReadOnlyList<ChatMessage>? history = null, string? title = null, ChatProject? project = null)
     {
         // Read the picker before sending. Opening menus during generation can interrupt
         // the composer, and saved models may no longer be offered by the site.
@@ -409,10 +415,11 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         try
         {
             _stop.Token.ThrowIfCancellationRequested();
+            var hasPrompt = !string.IsNullOrWhiteSpace(options.OpeningPrompt);
             var alreadySent = false;
             if (recentKey is null)
             {
-                if (!await provider.IsNewChatReadyAsync(page)) throw new InvalidOperationException("Chat changed during setup");
+                if (!IsOpeningTarget(provider, page.Url) || !await provider.IsNewChatReadyAsync(page)) throw new InvalidOperationException("Chat changed during setup");
             }
             else
             {
@@ -426,7 +433,7 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
                     || PromptHistory.Matches(history!, options.OpeningPrompt);
             }
 
-            if (!alreadySent)
+            if (hasPrompt && !alreadySent)
             {
                 SetStatus("Sending the opening prompt…");
                 _openingMarker = await provider.TurnMarkerAsync(page);
@@ -434,13 +441,16 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
                 _awaitingOpeningReply = true;
             }
 
-            var key = recentKey ?? ChatProviders.ConversationKey(provider.Id, page.Url);
-            if (key is not null) _promptHistory.Remember(key, options.OpeningPrompt, options.OpeningPromptName);
-            // A new chat may get its URL after Send returns.
-            else _pendingPromptRecord = (options.OpeningPrompt, options.OpeningPromptName, Environment.TickCount64 + 60_000);
+            if (hasPrompt)
+            {
+                var key = recentKey ?? ChatProviders.ConversationKey(provider.Id, page.Url);
+                if (key is not null) _promptHistory.Remember(key, options.OpeningPrompt, options.OpeningPromptName);
+                // A new chat may get its URL after Send returns.
+                else _pendingPromptRecord = (options.OpeningPrompt, options.OpeningPromptName, Environment.TickCount64 + 60_000);
+            }
 
             _session = new ChatSession(Guid.NewGuid().ToString("N"), provider.Id,
-                history is null ? null : VisibleHistory(recentKey!, history));
+                history is null ? null : _promptHistory.VisibleHistory(recentKey!, history), Title: title, Project: project);
             SessionChanged?.Invoke(_session);
             ModelStateChanged?.Invoke(_session.Id, models);
             SetStatus(_headlessActive ? "Connected (hidden browser)" : "Connected");
@@ -1024,6 +1034,16 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         if (!complete) return;
 
         _activeResponse = null;
+        if (_session is { } active)
+        {
+            try
+            {
+                var title = (await response.Page.TitleAsync()).Trim();
+                if (title.Length > 0 && title is not ("ChatGPT" or "Gemini" or "Google Gemini"))
+                    ConversationTitleChanged?.Invoke(active.Id, title);
+            }
+            catch (PlaywrightException) { /* The reply is complete even if the title changed during navigation. */ }
+        }
         if (snapshot.Text.Length == 0) { ResponseFinished?.Invoke(true, "Reply complete"); return; }
         if (local)
         {

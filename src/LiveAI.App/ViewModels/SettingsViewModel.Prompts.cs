@@ -8,8 +8,10 @@ namespace LiveAI.App.ViewModels;
 public sealed partial class PromptEditor(ChatPrompt prompt, Action<PromptEditor> save) : ObservableObject
 {
     public string Id => prompt.Id;
-    public bool IsReadOnly => prompt.IsDefault;
-    public bool IsIncomplete => string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(Text);
+    public bool IsReadOnly => prompt.IsReadOnly;
+    public bool IsDefault => prompt.IsDefault;
+    public bool IsNone => prompt.IsNone;
+    public bool IsIncomplete => !IsReadOnly && (string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(Text));
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsIncomplete))] private string _name = prompt.Name;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsIncomplete))] private string _text = prompt.Text;
@@ -57,7 +59,7 @@ public sealed partial class SettingsViewModel
     {
         var number = 1;
         while (Prompts.Items.Any(p => p.Name == T("My prompt {0}", number))) number++;
-        Save(_ => Prompts.Add(T("My prompt {0}", number), Prompts.Selected.Text));
+        Save(_ => Prompts.Add(T("My prompt {0}", number), Prompts.Selected.IsNone ? Prompts.Items[0].Text : Prompts.Selected.Text));
         LoadPrompts();
     }
 

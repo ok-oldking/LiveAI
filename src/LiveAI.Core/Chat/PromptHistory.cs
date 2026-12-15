@@ -7,7 +7,7 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
-/// <summary>Owned by the browser worker. No message contents or chat titles are written to disk.</summary>
+/// <summary>Owned by a single chat worker. No message contents or chat titles are written to disk.</summary>
 internal sealed class PromptHistory
 {
     private readonly string _path;
@@ -63,5 +63,27 @@ internal sealed class PromptHistory
         {
             Log.Warning($"Could not save prompt history: {error.Message}");
         }
+    }
+
+    public IReadOnlyList<ChatMessage> VisibleHistory(string key, IReadOnlyList<ChatMessage> history) =>
+        Filter(history, text => Contains(key, text));
+
+    public static IReadOnlyList<ChatMessage> WithoutPrompt(IReadOnlyList<ChatMessage> history, string prompt) =>
+        Filter(history, text => Fingerprint(text) == Fingerprint(prompt));
+
+    private static IReadOnlyList<ChatMessage> Filter(IReadOnlyList<ChatMessage> history, Func<string, bool> isPrompt)
+    {
+        // Keep setup exchanges silent and out of the overlay just as in a fresh chat.
+        var visible = new List<ChatMessage>();
+        for (var i = 0; i < history.Count; i++)
+        {
+            var message = history[i];
+            if (message.IsUser && isPrompt(message.Text))
+            {
+                if (i + 1 < history.Count && !history[i + 1].IsUser) i++;
+            }
+            else visible.Add(message);
+        }
+        return visible;
     }
 }

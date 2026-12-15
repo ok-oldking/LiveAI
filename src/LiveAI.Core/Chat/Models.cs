@@ -58,9 +58,17 @@ public sealed record ResponseSnapshot(
     public IReadOnlyList<ReplyLink> LinkList => Links ?? [];
 }
 
+/// <summary>Project identities are scoped to a provider. Labels can be shared by multiple projects.</summary>
+public sealed record ChatProject(string Id, string Name, string Source)
+{
+    public bool Matches(string search) => Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)
+        || Source.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>A fresh session identifier prevents queued work reaching a different conversation.</summary>
-public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null);
+public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null,
+    string? Title = null, ChatProject? Project = null);
 
 /// <summary>The target is a site URL or a transient desktop accessibility identifier.</summary>
 public sealed record RecentChat(string Title, string Target, IReadOnlyList<string> PromptNames,
-    bool IsCurrent, string? Project = null, bool StartsChat = false);
+    bool IsCurrent, string? Project = null, bool StartsChat = false, ChatProject? Scope = null);

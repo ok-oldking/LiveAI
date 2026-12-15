@@ -28,7 +28,11 @@ public interface IChatBackend : IAsyncDisposable
 
 public interface IChatHistory
 {
-    void RequestRecentChats(string sessionId);
+    void RequestProjects(string sessionId);
+    void OpenProjectChat(string sessionId, ChatProject project);
+    event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
+    event Action<string, string>? ConversationTitleChanged;
+    void RequestRecentChats(string sessionId, ChatProject? project = null);
     void OpenRecentChat(string sessionId, RecentChat chat);
     event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 }

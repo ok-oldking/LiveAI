@@ -24,8 +24,9 @@ public sealed partial class DesktopChatBackend
         }
     }
 
-    private sealed record ToolChat(string Id, string Kind, string Title, string Project)
+    private sealed record ToolChat(string Id, string Kind, string Title, ChatProject? Scope)
     {
+        public string Project => Scope?.Name ?? "";
         public string Key => $"mcp:{Kind}:{Id}";
         public string Mode => Kind == "chatgpt" ? "ChatGPT" : "Codex";
         public string Label => $"MCP · {Mode} · {Title}";
@@ -37,34 +38,38 @@ public sealed partial class DesktopChatBackend
         }
     }
 
-    private async Task<bool> RefreshToolsAsync()
+    private async Task<bool> RefreshToolsAsync(ChatProject? filter = null)
     {
         if (_tools == null) return false;
         var token = _shutdown.Token;
         try
         {
-            var projects = await _tools.CallAsync("list_projects", new { }, token);
+            var projects = ToolProjects(await _tools.CallAsync("list_projects", new { }, token));
+            _projects = projects;
             var threads = new Dictionary<string, ToolChat>();
             foreach (var source in new[] { "chatgpt", "codex" })
             {
                 var args = new Dictionary<string, object> { ["mode"] = "history", ["source"] = source, ["limit"] = 50 };
                 if (source == "codex") args["hostId"] = "local";
+                else if (filter?.Source == "ChatGPT" && projects.Contains(filter)) args["projectId"] = filter.Id;
                 var list = await _tools.CallAsync("list_threads", args, token);
                 foreach (var item in list.Items("threads"))
                 {
                     var id = item.Str("id");
                     if (id.Length == 0 || item.Str("kind") != source ||
                         (source == "codex" && item.Str("hostId") != "local")) continue;
-                    var project = projects.Items("projects").FirstOrDefault(p =>
-                        p.Str("projectKind") == (source == "codex" ? "local" : "chatgpt") &&
-                        p.Str("projectId") == item.Str("projectId") && item.Str("projectId").Length > 0);
-                    var chat = new ToolChat(id, source, item.Str("title", id), project.Str("label"));
+                    var project = projects.FirstOrDefault(p => p.Source == (source == "codex" ? "Codex" : "ChatGPT")
+                        && p.Id == item.Str("projectId"));
+                    var chat = new ToolChat(id, source, item.Str("title", id), project);
                     threads[chat.Key] = chat;
                 }
             }
+            // A project query narrows the history list, but the active chat still
+            // needs to be identifiable for image uploads and dictation.
+            if (filter != null && _selected != null) threads.TryAdd(_selected.Key, _selected);
             _chats.Clear();
             foreach (var pair in threads) _chats.Add(pair.Key, pair.Value);
-            return _chats.Count != 0;
+            return _chats.Count != 0 || projects.Count != 0;
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
@@ -149,7 +154,7 @@ public sealed partial class DesktopChatBackend
         return null;
     }
 
-    private async Task SendToolAsync(ToolChat chat, ChatRequest request, CancellationToken token)
+    private async Task SendToolAsync(ToolChat chat, ChatRequest request, CancellationToken token, bool opening)
     {
         bool attempted = false;
         try
@@ -168,7 +173,7 @@ public sealed partial class DesktopChatBackend
             attempted = true;
             var receipt = await _tools!.CallAsync("send_message_to_thread", args, token);
             if (receipt.Str("threadId") != chat.Id) throw new ChatError(ToolError);
-            SendFinished?.Invoke(true, request.Text, "");
+            if (!opening) SendFinished?.Invoke(true, request.Text, "");
             string last = "";
             var started = System.Diagnostics.Stopwatch.StartNew();
             while (started.Elapsed < TimeSpan.FromMinutes(10))
@@ -179,6 +184,7 @@ public sealed partial class DesktopChatBackend
                     IdentifyVisible(page)?.Key == chat.Key && MatchesRequest(page, request) &&
                     page.ReplyComplete && page.Stop == null && page.Messages.LastOrDefault() is { IsUser: false } reply)
                 {
+                    if (opening) return;
                     ResponseChanged?.Invoke("", reply.Text);
                     ResponseFinished?.Invoke(true, "");
                     return;
@@ -190,10 +196,11 @@ public sealed partial class DesktopChatBackend
                 if (current.Answer != last)
                 {
                     last = current.Answer;
-                    ResponseChanged?.Invoke("", last);
+                    if (!opening) ResponseChanged?.Invoke("", last);
                 }
                 if (current.Status is "failed" or "interrupted") throw new ChatError(ToolError);
                 if (current.Status != "completed" || last.Length == 0) continue;
+                if (opening) return;
                 ResponseFinished?.Invoke(true, "");
                 return;
             }
@@ -205,6 +212,7 @@ public sealed partial class DesktopChatBackend
             // Never replay a write through the window or another tool connection.
             var message = token.IsCancellationRequested ? "Stopped waiting. The desktop reply may continue." :
                 error is ChatError ? error.Message : ToolError;
+            if (opening) throw new ChatError(message);
             if (attempted) ResponseFinished?.Invoke(false, message);
             else SendFinished?.Invoke(false, request.Text, message);
         }

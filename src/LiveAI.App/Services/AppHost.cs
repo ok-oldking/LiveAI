@@ -65,6 +65,7 @@ public sealed class AppHost : IAsyncDisposable
     public void RefreshChatSettings()
     {
         if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions());
+        if (Chat is DesktopChatBackend desktop) desktop.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
     }
 
     public AudioCppSpeechServer SpeechServer { get; }

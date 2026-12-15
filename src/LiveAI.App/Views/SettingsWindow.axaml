@@ -78,7 +78,7 @@
             <TextBlock Text="{l:Tr 'Chat and browser'}" IsVisible="{Binding !IsDesktopProvider}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem IsVisible="{Binding !IsDesktopProvider}">
+        <ListBoxItem>
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconChat}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Prompts'}" VerticalAlignment="Center" />
@@ -284,7 +284,7 @@
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Prompts'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="{l:Tr 'LiveAI sends the selected prompt as the first message in each new chat. Each app language has its own list and selection.'}" />
+                       Text="{l:Tr 'LiveAI sends the selected prompt when you start a chat or reopen one that lacks it. Choose None to skip it. Each language has its own prompts.'}" />
             <Border Classes="card">
               <StackPanel Spacing="12">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Opening prompt'}" />
@@ -303,14 +303,16 @@
                           IsEnabled="{Binding !SelectedPrompt.IsReadOnly}" />
                 </Grid>
                 <Separator />
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Name'}" />
-                <TextBox AutomationProperties.Name="{l:Tr 'Name'}" Text="{Binding SelectedPrompt.Name}"
+                <TextBlock Classes="caption" IsVisible="{Binding SelectedPrompt.IsNone}" TextWrapping="Wrap"
+                           Text="{l:Tr 'None opens a conversation without sending an opening prompt.'}" />
+                <TextBlock IsVisible="{Binding !SelectedPrompt.IsNone}" Classes="cardTitle" Text="{l:Tr 'Name'}" />
+                <TextBox IsVisible="{Binding !SelectedPrompt.IsNone}" AutomationProperties.Name="{l:Tr 'Name'}" Text="{Binding SelectedPrompt.Name}"
                          IsReadOnly="{Binding SelectedPrompt.IsReadOnly}" />
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Prompt text'}" />
-                <TextBox AutomationProperties.Name="{l:Tr 'Prompt text'}" Text="{Binding SelectedPrompt.Text}"
+                <TextBlock IsVisible="{Binding !SelectedPrompt.IsNone}" Classes="cardTitle" Text="{l:Tr 'Prompt text'}" />
+                <TextBox IsVisible="{Binding !SelectedPrompt.IsNone}" AutomationProperties.Name="{l:Tr 'Prompt text'}" Text="{Binding SelectedPrompt.Text}"
                          IsReadOnly="{Binding SelectedPrompt.IsReadOnly}" AcceptsReturn="True" TextWrapping="Wrap"
                          Height="156" VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                <TextBlock Classes="caption" IsVisible="{Binding SelectedPrompt.IsReadOnly}" TextWrapping="Wrap"
+                <TextBlock Classes="caption" IsVisible="{Binding SelectedPrompt.IsDefault}" TextWrapping="Wrap"
                            Text="{l:Tr 'The default prompt is read-only. Choose Add prompt to make an editable copy.'}" />
                 <TextBlock Foreground="{StaticResource WarningBrush}" IsVisible="{Binding SelectedPrompt.IsIncomplete}"
                            TextWrapping="Wrap" Text="{l:Tr 'Enter both a name and prompt text to save your changes.'}" />

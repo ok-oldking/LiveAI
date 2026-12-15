@@ -47,6 +47,21 @@ public static class ChineseCatalog
         ["The desktop reply timed out."] = "等待桌面应用回复超时。",
 
         // Overlay
+        ["Talk without screenshot"] = "仅说话",
+        ["Talk with screenshot"] = "说话并附上截图",
+        ["What would you like to ask?"] = "想问点什么？",
+        ["None opens a conversation without sending an opening prompt."] = "选择“无”时，打开对话不会发送开场提示词。",
+        ["Expand the selected project in Codex Desktop and try again."] = "请在 Codex 桌面版中展开所选项目后重试。",
+        ["Filters conversations and sets the project for new chats."] = "筛选对话，并指定新对话所属的项目。",
+        ["Could not load projects"] = "无法加载项目",
+        ["No matching projects"] = "没有匹配的项目",
+        ["Loading projects…"] = "正在加载项目…",
+        ["New conversation"] = "新对话",
+        ["Search projects"] = "搜索项目",
+        ["None"] = "无",
+        ["Project"] = "项目",
+        ["Project - {0}"] = "项目 - {0}",
+        ["Prompt - {0}"] = "提示词 - {0}",
         ["Model"] = "模型",
         ["Thinking"] = "思考",
         ["Hide the overlay when idle"] = "空闲时隐藏悬浮窗",
@@ -164,8 +179,8 @@ public static class ChineseCatalog
         ["Chat site"] = "对话网站",
         ["LiveAI starts a new chat here at launch."] = "LiveAI 启动时会在此网站开始新对话。",
         ["Prompts"] = "提示词",
-        ["LiveAI sends the selected prompt as the first message in each new chat. Each app language has its own list and selection."] =
-            "LiveAI 会将所选提示词作为每次新对话的第一条消息发送。每种界面语言都有独立的提示词列表和选择。",
+        ["LiveAI sends the selected prompt when you start a chat or reopen one that lacks it. Choose None to skip it. Each language has its own prompts."] =
+            "新建对话或重新打开尚未使用过所选提示词的对话时，LiveAI 会发送该提示词。选择“无”可跳过。每种语言都有独立的提示词列表。",
         ["Opening prompt"] = "开场提示词",
         ["Add prompt"] = "添加提示词",
         ["Start with a copy of the selected prompt"] = "复制所选提示词并编辑",

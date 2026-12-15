@@ -675,7 +675,7 @@ public sealed partial class ChatGptProvider : IChatProvider
     }
 
     // ------------------------------------------------------------------
-    public bool IsNewChatUrl(string url) => MatchesUrl(url) && new Uri(url).AbsolutePath == "/";
+    public bool IsNewChatUrl(string url) => MatchesUrl(url) && (new Uri(url).AbsolutePath == "/" || ChatProviders.IsProjectUrl(url));
 
     public async Task<bool> IsNewChatReadyAsync(IPage page) =>
         IsNewChatUrl(page.Url)

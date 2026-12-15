@@ -70,8 +70,13 @@ public partial class OverlayWindow : Window
         };
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
         Header.PointerPressed += BeginDrag;
-        // At narrow widths keep the plus button and give both pickers room for their labels.
-        Header.SizeChanged += (_, e) => NewChatLabel.IsVisible = e.NewSize.Width >= 490;
+        // Preserve room for the selector labels when the overlay is narrow.
+        Header.SizeChanged += (_, e) =>
+        {
+            var wide = e.NewSize.Width >= 490;
+            NewChatLabel.IsVisible = PromptIcon.IsVisible = ProjectIcon.IsVisible = ModelIcon.IsVisible = wide;
+            PromptButton.Padding = ProjectButton.Padding = ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
+        };
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.KeyDown += OnInputKeyDown;
@@ -82,12 +87,13 @@ public partial class OverlayWindow : Window
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
+        WirePickers();
         ModelButton.Flyout = ModelMenu;
         RecentButton.Flyout = RecentMenu;
         RecentMenu.ItemsSource = _recentItems;
         RecentMenu.Opening += (_, _) =>
         {
-            BuildRecentMenu([], "Loading recent chats…");
+            BuildRecentMenu([], _vm.Session == null ? "Wait for the chat to be ready" : "Loading recent chats…");
             _vm.RefreshRecentChats();
         };
         vm.RecentChatsLoaded += BuildRecentMenu;
@@ -219,7 +225,7 @@ public partial class OverlayWindow : Window
 
         if (_vm.IsExpanded)
         {
-            if (switchedAway)
+            if (switchedAway && !_projectMenu.IsOpen)
             {
                 Log.Info("Another window became active; leaving the full view");
                 SetView(expanded: false, content: attention);
@@ -244,7 +250,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ModelMenu.IsOpen || RecentMenu.IsOpen || PromptPicker.IsDropDownOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        ModelMenu.IsOpen || RecentMenu.IsOpen || _promptMenu.IsOpen || _projectMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -286,7 +292,7 @@ public partial class OverlayWindow : Window
         var bottom = Position.Y + Bounds.Height * DesktopScaling;
         var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
         // Header, status, composer and margins take about this much.
-        return Math.Max(200, room - 190);
+        return Math.Max(200, room - 228);
     }
 
     /// <summary>In the small view, show the rows being read aloud, or the latest rows while it streams.</summary>
@@ -412,6 +418,11 @@ public partial class OverlayWindow : Window
     private void BuildRecentMenu(IReadOnlyList<RecentChat> chats, string status)
     {
         _recentItems.Clear();
+        if (_vm.IsDesktopChat)
+        {
+            var attach = new MenuItem { Header = T("Connect to the current desktop chat"), Command = _vm.AttachDesktopCommand };
+            _recentItems.Add(attach);
+        }
         if (chats.Count == 0)
         {
             _recentItems.Add(new MenuItem { Header = T(status.Length > 0 ? status : "No recent chats"), IsEnabled = false });
@@ -432,7 +443,7 @@ public partial class OverlayWindow : Window
             var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
             ToolTip.SetTip(item, chat.Title);
             item.Click += (_, _) => _vm.OpenRecentChat(chat);
-            if (string.IsNullOrEmpty(chat.Project)) _recentItems.Add(item);
+            if (_vm.SelectedProject != null || string.IsNullOrEmpty(chat.Project)) _recentItems.Add(item);
             else
             {
                 if (!projects.TryGetValue(chat.Project, out var parent))

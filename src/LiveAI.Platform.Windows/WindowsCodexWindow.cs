@@ -75,15 +75,16 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
             if (element.GetCachedPropertyValue(UIA_PropertyIds.UIA_RuntimeIdPropertyId) is not int[] runtimeId)
                 continue;
             var id = string.Join(".", runtimeId);
-            bool current = false;
+            bool current = false, collapsed = false;
             if (role is "button" or "composer" or "menuitem" or "menuitemradio")
             {
                 _controls[id] = element;
                 var aria = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaPropertiesPropertyId) as string;
+                collapsed = aria?.Contains("expanded=false") == true;
                 current = role == "menuitemradio" ? aria?.Contains("checked=true") == true :
                     aria?.Contains("current=page") == true;
             }
-            result.Add(new DesktopControl(id, role, element.CachedName ?? "", element.CachedIsEnabled != 0, current));
+            result.Add(new DesktopControl(id, role, element.CachedName ?? "", element.CachedIsEnabled != 0, current, collapsed));
         }
         return result;
     }
@@ -104,6 +105,9 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
     {
         var button = _controls[buttonId];
         if (button.CurrentIsEnabled == 0) throw new InvalidOperationException();
+        if (button.CurrentIsOffscreen != 0 &&
+            button.GetCurrentPattern(UIA_PatternIds.UIA_ScrollItemPatternId) is IUIAutomationScrollItemPattern scroll)
+            scroll.ScrollIntoView();
         // Some Codex sidebar entries expose only the legacy default action.
         // Pick one supported pattern before acting. Never repeat a failed invocation.
         if (button.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) is "menuitem" or "menuitemradio" ||
@@ -152,6 +156,9 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
     private void InvokeAccessibleControl(IUIAutomationElement button)
     {
         var renderer = FindWindowEx(_window, 0, "Chrome_RenderWidgetHostHWND", null);
+        // Some Electron builds expose the accessibility provider directly on
+        // the top-level window, without a separate renderer HWND.
+        if (renderer == 0) renderer = _window;
         var iid = typeof(IAccessible).GUID;
         const int client = -4, pushButton = 43, menuItem = 12, radioButton = 45, menuButton = 57;
         if (renderer == 0 || AccessibleObjectFromWindow(renderer, client, ref iid, out var accessible) < 0)

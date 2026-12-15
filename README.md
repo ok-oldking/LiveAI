@@ -21,28 +21,37 @@ ChatGPT or Gemini once, and you are set. Settings from the Python app
 sign-ins, are imported automatically on first start (close Live GPT first so its browser profile
 is not in use).
 
-In browser mode, LiveAI starts a fresh chat on the configured site at launch. After sign-in, it sends the
-selected opening prompt as a separate message without a screenshot. Your questions stay
-in that conversation until you start or select another chat, open a site, or reconnect the browser.
-The opening exchange stays in the browser and is never read aloud by LiveAI.
+### Choose a conversation, project and opening prompt
 
-Choose a prompt from the dropdown beside **New chat**, then click **New chat** to use it.
-The default prompt asks the assistant to interpret dictation errors using context and screenshots.
-It also asks for a short spoken summary before any chart, image, table, or code block.
-Under **Settings → Prompts**, choose **Default**, **Spoiler-free hints**, or **Screen translator**.
-Use **Add prompt** to copy the current prompt, then edit the name and text. Changes save
-automatically and take effect in the next chat. Only **Default** is read-only. English and
-Simplified Chinese each have their own list and selection in `config.json` under `prompts`.
-Switch the app language in **Settings → General** to edit the other list.
+Click the conversation name in the overlay to open **Recent chats**. Hover over a shortened
+title to see the full name. Use **New chat** to start a separate conversation.
 
-Use the speech bubble beside **New chat** to open **Recent chats**. It shows up to 12
-conversations from the current site's sidebar and the prompt names LiveAI remembers for each.
-When you reopen a chat, LiveAI checks its saved record and the user messages loaded by the site.
-If either contains the selected prompt, LiveAI skips it. Renaming a prompt or changing spacing
-doesn't resend it. Editing the instructions makes it a new prompt.
+- **Project** lets you search by name. Choose a project to filter **Recent chats** and set
+  where **New chat** opens. Changing the filter leaves the current chat open. Choose **None**
+  to see all recent chats and use the provider’s general new chat action.
+- **Codex Desktop** distinguishes ChatGPT projects from local Codex workspaces, even when
+  they have the same name. The project must be accessible in the desktop sidebar to start a chat.
+  ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
+  checks its page in a temporary background tab. Gemini offers **None**.
+- **Prompt** sets the opening instructions for the next conversation you start or reopen.
+  **None** skips the opening message. The **Default** prompt asks the assistant to interpret
+  dictation errors using context and screenshots and to give a short spoken summary before
+  charts, images, tables or code.
 
-LiveAI stores conversation IDs, prompt names and text fingerprints in `chat-prompts.json`
-beside `config.json`. If there's no local record, LiveAI can only check messages the site loads.
+LiveAI sends the opening prompt separately without a screenshot and hides the setup exchange
+from the overlay and read-aloud. Browser mode starts a fresh chat at launch after sign-in.
+Connecting or reconnecting to Codex Desktop leaves the open conversation untouched.
+
+When you reopen a chat, LiveAI skips a prompt it finds in loaded user messages or its saved
+record. Renaming a prompt or changing spacing does not resend it. Editing the instructions
+makes it a new prompt. LiveAI stores conversation IDs, prompt names and text fingerprints in
+`chat-prompts.json` for web chats and `desktop-prompts.json` for desktop threads with stable IDs.
+Without a saved record it can only check messages the provider loads.
+
+In **Settings → Prompts**, choose **Add prompt** to make an editable copy. **Default** and
+**None** are read-only. Changes save automatically. English and Simplified Chinese each have
+their own list and selection in `config.json` under `prompts`. Switch the app language in
+**Settings → General** to edit the other list.
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
@@ -54,9 +63,9 @@ as administrator too (LiveAI warns when this happens).
 2. In LiveAI, open **Settings → Chat and browser** and set **Chat provider** to
    **Codex Desktop**. The page becomes **Chat**. Choose **Connect to Codex Desktop**
    and check for **Connected** and the intended chat title. LiveAI reconnects at launch.
-3. Open **Recent chats** to choose a conversation. Check the project and chat title
-   before sending. For a new conversation, expand the project in the desktop sidebar
-   and choose its new chat action. Refresh the overlay after navigating manually.
+3. Choose **Prompt** and **Project** in the overlay. Click the conversation name
+   to reopen a chat or choose **New chat**. After navigating manually, use
+   **Connect to the current desktop chat** in the conversation menu.
 4. Pick a **Model** in Settings or the overlay. For an open chat, LiveAI reads the
    desktop model menu. Background Codex threads use the models advertised by the
    connected session for text prompts. Open ChatGPT threads in the desktop window
@@ -99,8 +108,7 @@ app updates can affect focus and accessibility. English controls and Chinese
 chat titles were tested.
 
 The desktop app manages project context, memory, model and permissions. Review
-any approval requests there. Automatic opening prompts and website speech
-controls are available in browser mode.
+any approval requests there. Website speech controls are available in browser mode.
 
 ## Building
 

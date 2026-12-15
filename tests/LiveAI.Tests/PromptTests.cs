@@ -37,7 +37,7 @@ public class PromptTests
             prompts.EditSelected("Changed", "Changed");
             prompts.DeleteSelected();
             Assert.Equal(original, prompts.Selected);
-            prompts.SelectedId = prompts.Items[1].Id;
+            prompts.SelectedId = prompts.Items[2].Id;
             prompts.EditSelected("Guide", "Start here");
             Assert.Equal("Guide", prompts.Selected.Name);
             Assert.Equal("Start here", prompts.Selected.Text);
@@ -84,21 +84,41 @@ public class PromptTests
         settings.Prompts.Remove("zh");
         settings.Normalize();
         Assert.Equal(original, en.Selected);
-        Assert.Equal(2, en.Items.Count);
-        Assert.Equal("Keep me", en.Items[1].Text);
+        Assert.Equal(3, en.Items.Count);
+        Assert.Equal("Keep me", en.Items[2].Text);
         Assert.True(settings.Prompts["zh"].Selected.IsDefault);
     }
 
-    private static async Task<IBrowser> LaunchAsync(IPlaywright playwright)
+    [Theory]
+    [InlineData("en", "None")]
+    [InlineData("zh", "无")]
+    public void NoneIsProtectedAndRestoredAfterDefault(string language, string label)
+    {
+        var settings = new AppSettings();
+        var prompts = settings.Prompts[language];
+        prompts.Items.RemoveAll(p => p.IsNone);
+        settings.Normalize();
+        Assert.Equal([ChatPrompt.DefaultId, ChatPrompt.NoneId], prompts.Items.Take(2).Select(p => p.Id));
+        prompts.SelectedId = ChatPrompt.NoneId;
+        prompts.EditSelected("Edited", "Not empty");
+        prompts.DeleteSelected();
+        settings.Normalize();
+        Assert.Equal(label, prompts.Selected.Name);
+        Assert.Equal("", prompts.Selected.Text);
+        Assert.True(prompts.Selected.IsReadOnly);
+        Assert.Single(prompts.Items, p => p.IsNone);
+    }
+
+    private static string BrowserChannel()
     {
         var chrome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google/Chrome/Application/chrome.exe");
         var edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft/Edge/Application/msedge.exe");
         Skip.IfNot(File.Exists(chrome) || File.Exists(edge), "Requires Chrome or Edge");
-        return await playwright.Chromium.LaunchAsync(new()
-        {
-            Channel = File.Exists(chrome) ? "chrome" : "msedge", Headless = true,
-        });
+        return File.Exists(chrome) ? "chrome" : "msedge";
     }
+
+    private static Task<IBrowser> LaunchAsync(IPlaywright playwright) =>
+        playwright.Chromium.LaunchAsync(new() { Channel = BrowserChannel(), Headless = true });
 
     // Exercise the actual provider composers without contacting the sites or using a signed-in profile.
     [SkippableTheory]
@@ -173,11 +193,22 @@ public class PromptTests
             Assert.False(saved.Contains(site + "/old", "Opening message"));
         }
         finally { File.Delete(historyPath); }
+
+        chat.Reconfigure(options with { OpeningPrompt = "", OpeningPromptName = "None" });
+        await chat.BeginChatAsync(page, provider);
+        await page.Locator("a").EvaluateAsync("a => a.remove()");
+        await chat.TrySendOpeningPromptAsync();
+        Assert.NotNull(session);
+        Assert.Equal(0, await page.Locator("user-query").CountAsync());
+        await page.EvaluateAsync("url => history.replaceState(null, '', url)", oldChat);
+        await chat.TrySendOpeningPromptAsync();
+        Assert.False(File.Exists(historyPath));
     }
 
     [Theory]
     [InlineData("chatgpt", "https://chatgpt.com/c/abc?model=test", "chatgpt/abc")]
     [InlineData("gemini", "https://gemini.google.com/u/1/app/abc/#end", "gemini/abc")]
+    [InlineData("chatgpt", "https://chatgpt.com/g/g-p-42-example/c/abc", "chatgpt/abc")]
     [InlineData("chatgpt", "https://chatgpt.com/g/demo/c/abc", null)]
     [InlineData("chatgpt", "https://chatgpt.com/g/demo/project", null)]
     [InlineData("gemini", "https://chatgpt.com/c/abc", null)]
@@ -245,10 +276,13 @@ public class PromptTests
                 var recent = Assert.Single(await chat.ListRecentChatsAsync(page, provider));
                 Assert.Equal("My chat", recent.Title);
                 Assert.True(recent.IsCurrent);
-                Assert.Contains(options.OpeningPromptName, recent.PromptNames);
+                if (options.OpeningPrompt == "") Assert.DoesNotContain(options.OpeningPromptName, recent.PromptNames);
+                else Assert.Contains(options.OpeningPromptName, recent.PromptNames);
                 return Assert.IsType<ChatSession>(session);
             }
 
+            await Open(first with { OpeningPrompt = "", OpeningPromptName = "None" });
+            Assert.Equal(0, await page.Locator("#sent").CountAsync());
             var loaded = await Open(first);
             Assert.Equal(["My question", "My answer"], loaded.History!.Select(m => m.Text));
             Assert.Equal(0, await page.Locator("#sent").CountAsync());
@@ -276,5 +310,61 @@ public class PromptTests
             Assert.Equal(0, await page.Locator("#sent").CountAsync());
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    [SkippableFact]
+    public async Task ChatGptProjectDestinationAndConversationLinksStayScoped()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await LaunchAsync(playwright);
+        var page = await browser.NewPageAsync();
+        await page.RouteAsync("**/*", route => route.Request.Url.EndsWith("/api/auth/session")
+            ? route.FulfillAsync(new() { Json = new { user = true } })
+            : route.FulfillAsync(new() { ContentType = "text/html", Body = """
+                <nav><a href="/g/g-p-123-demo/project">Demo</a>
+                  <a href="/g/g-p-123-demo/c/chat">Project chat</a>
+                  <a href="/c/outside">Outside</a>
+                  <a href="https://example.com/g/g-p-123-demo/c/wrong">External</a>
+                </nav><form><div role="textbox" contenteditable="true" id="prompt-textarea"></div></form>
+                """ }));
+        await using var chat = new ChatBrowser(new BrowserOptions(false, "chatgpt", [], "", new Dictionary<string, ModelChoice>()));
+        var provider = chat.Providers["chatgpt"];
+        await page.GotoAsync(provider.HomeUrl);
+        var chats = await chat.ListRecentChatsAsync(page, provider);
+        Assert.Equal(2, chats.Count);
+        var project = Assert.IsType<ChatProject>(chats[0].Scope);
+        Assert.Equal("Demo", project.Name);
+        Assert.Null(chats[1].Scope);
+        ChatSession? session = null;
+        chat.SessionChanged += value => session = value;
+        await chat.BeginChatAsync(page, provider, project);
+        await chat.TrySendOpeningPromptAsync();
+        Assert.Equal(project.Id, page.Url);
+        Assert.Equal(project, session?.Project);
+    }
+
+    [SkippableFact]
+    public async Task CollapsedWebProjectLoadsWithoutChangingTheActiveChat()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows());
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await playwright.Chromium.LaunchPersistentContextAsync("",
+            new() { Channel = BrowserChannel(), Headless = true });
+        var page = context.Pages.Single();
+        var project = new ChatProject("https://chatgpt.com/g/g-p-123-demo/project", "Demo", "ChatGPT");
+        await context.RouteAsync("**/*", route => route.FulfillAsync(new()
+        {
+            ContentType = "text/html", Body = route.Request.Url == project.Id
+                ? """<main><a href="/c/inside">Inside</a></main><nav><a href="/c/unrelated">Other</a></nav>"""
+                : """<nav><a href="/g/g-p-123-demo/project">Demo</a><a href="/c/current">Current</a></nav>"""
+        }));
+        await page.GotoAsync("https://chatgpt.com/c/current");
+        await using var chat = new ChatBrowser(new BrowserOptions(false, "chatgpt", [], "", new Dictionary<string, ModelChoice>()));
+        var item = Assert.Single(await chat.ListRecentChatsAsync(page, chat.Providers["chatgpt"], project));
+        Assert.Equal("Inside", item.Title);
+        Assert.Equal(project, item.Scope);
+        Assert.Equal("https://chatgpt.com/c/current", page.Url);
+        Assert.Same(page, Assert.Single(context.Pages));
     }
 }

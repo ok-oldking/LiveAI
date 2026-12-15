@@ -5,10 +5,13 @@ namespace LiveAI.Core.Configuration;
 public sealed record ChatPrompt(string Id, string Name, string Text)
 {
     public const string DefaultId = "default";
+    public const string NoneId = "none";
+    [JsonIgnore] public bool IsNone => Id == NoneId;
+    [JsonIgnore] public bool IsReadOnly => IsDefault || IsNone;
     [JsonIgnore] public bool IsDefault => Id == DefaultId;
 }
 
-/// <summary>One language's prompts. Only the default is restored on every load.</summary>
+/// <summary>One language's prompts. Built-in entries always come first.</summary>
 public sealed class ChatPrompts
 {
     public string SelectedId { get; set; } = ChatPrompt.DefaultId;
@@ -16,6 +19,8 @@ public sealed class ChatPrompts
 
     [JsonIgnore]
     public ChatPrompt Selected => Items.FirstOrDefault(p => p.Id == SelectedId) ?? Items[0];
+
+    private static ChatPrompt None(string language) => new(ChatPrompt.NoneId, language == "zh" ? "无" : "None", "");
 
     private static readonly ChatPrompt EnglishDefault = new(ChatPrompt.DefaultId, "Default",
         "You are my gaming assistant. Use my questions and screenshots to suggest what to do next. " +
@@ -36,12 +41,12 @@ public sealed class ChatPrompts
     {
         Items = language == "zh" ?
         [
-            ChineseDefault,
+            ChineseDefault, None(language),
             new("hints", "无剧透提示", "请做我的游戏向导。根据截图和问题，每次只给一条提示，不要透露剧情或直接给出谜底，除非我明确要求。现在只需回复“准备好了”。"),
             new("translate", "屏幕翻译", "请把游戏截图中的对话、菜单和任务目标翻译成简体中文。优先翻译我问到的部分，看不清的地方请说明。现在只需回复“准备好了”。")
         ] :
         [
-            EnglishDefault,
+            EnglishDefault, None(language),
             new("hints", "Spoiler-free hints", "Be my game guide. Give one hint at a time based on my screenshots and questions. Avoid plot spoilers and puzzle solutions unless I ask for them. For now, just say “Ready”."),
             new("translate", "Screen translator", "Translate game dialogue, menus and objectives in my screenshots into English. Focus on the part I ask about and flag anything you cannot read. For now, just say “Ready”.")
         ]
@@ -51,13 +56,13 @@ public sealed class ChatPrompts
     {
         var original = language == "zh" ? ChineseDefault : EnglishDefault;
         Items ??= [];
-        var ids = new HashSet<string> { ChatPrompt.DefaultId };
-        if (Items.Count == 0 || Items[0] is not { IsDefault: true }) Items.Insert(0, original);
-        Items[0] = original;
-        for (var i = 1; i < Items.Count; i++)
+        Items.RemoveAll(p => p is null || p.IsReadOnly);
+        Items.InsertRange(0, [original, None(language)]);
+        var ids = new HashSet<string>();
+        for (var i = 2; i < Items.Count; i++)
         {
             var item = Items[i];
-            if (item is null || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Name)
+            if (string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Name)
                 || string.IsNullOrWhiteSpace(item.Text) || !ids.Add(item.Id))
                 Items.RemoveAt(i--);
         }
@@ -74,13 +79,13 @@ public sealed class ChatPrompts
     public void EditSelected(string name, string text)
     {
         var selected = Selected;
-        if (selected.IsDefault || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(text)) return;
+        if (selected.IsReadOnly || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(text)) return;
         Items[Items.IndexOf(selected)] = selected with { Name = name, Text = text };
     }
 
     public void DeleteSelected()
     {
-        if (Selected.IsDefault) return;
+        if (Selected.IsReadOnly) return;
         Items.Remove(Selected);
         SelectedId = ChatPrompt.DefaultId;
     }

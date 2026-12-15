@@ -13,7 +13,34 @@ public sealed partial class ChatBrowser
 
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 
-    public void RequestRecentChats(string sessionId) => Enqueue(async () =>
+    public event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
+    public event Action<string, string>? ConversationTitleChanged;
+    private ChatProject? _openingProject;
+
+    public void RequestProjects(string sessionId) => Enqueue(async () =>
+    {
+        if (FindPage(sessionId) is not { } page) return;
+        try
+        {
+            var provider = ProviderFor(page);
+            var projects = provider.Id == "chatgpt" ? Projects(await SidebarAsync(page, provider)) : [];
+            ProjectsLoaded?.Invoke(sessionId, projects, "");
+        }
+        catch (PlaywrightException) { ProjectsLoaded?.Invoke(sessionId, [], "Could not load projects"); }
+    });
+
+    public void OpenProjectChat(string sessionId, ChatProject project) => Enqueue(async () =>
+    {
+        if (FindPage(sessionId) is not { } page || ProviderFor(page).Id != "chatgpt" ||
+            !ChatProviders.IsProjectUrl(project.Id)) return;
+        await BeginChatAsync(page, ProviderFor(page), project);
+    });
+
+    private static List<ChatProject> Projects(JsonElement links) => links.Items()
+        .Where(l => l.Bool("isProject") && ChatProviders.IsProjectUrl(l.Str("url")))
+        .Select(l => new ChatProject(l.Str("url"), l.Str("title"), "ChatGPT")).ToList();
+
+    public void RequestRecentChats(string sessionId, ChatProject? project = null) => Enqueue(async () =>
     {
         var page = FindPage(sessionId);
         if (page is null)
@@ -23,7 +50,7 @@ public sealed partial class ChatBrowser
         }
         try
         {
-            var chats = await ListRecentChatsAsync(page, ProviderFor(page));
+            var chats = await ListRecentChatsAsync(page, ProviderFor(page), project);
             RecentChatsLoaded?.Invoke(sessionId, chats, "");
         }
         catch (Exception error) when (error is PlaywrightException or TimeoutException)
@@ -33,9 +60,76 @@ public sealed partial class ChatBrowser
         }
     });
 
-    internal async Task<IReadOnlyList<RecentChat>> ListRecentChatsAsync(IPage page, IChatProvider provider)
+    internal async Task<IReadOnlyList<RecentChat>> ListRecentChatsAsync(IPage page, IChatProvider provider, ChatProject? project = null)
     {
         await RememberNewChatAsync(page);
+        var links = await SidebarAsync(page, provider);
+        if (project != null && provider.Id == "chatgpt" && ChatProviders.IsProjectUrl(project.Id)
+            && !links.Items().Any(l => !l.Bool("isProject") && l.Str("scope") == project.Id)
+            && new Uri(page.Url).GetLeftPart(UriPartial.Path).TrimEnd('/') != project.Id)
+            links = await ProjectLinksAsync(page, project);
+        var projects = Projects(links);
+        if (project != null) projects.Add(project);
+        var current = ChatProviders.ConversationKey(provider.Id, page.Url);
+        var seen = new HashSet<string>();
+        var chats = new List<RecentChat>();
+        foreach (var item in links.Items())
+        {
+            if (project != null && item.Str("scope") != project.Id) continue;
+            var url = item.Str("url");
+            var key = ChatProviders.ConversationKey(provider.Id, url);
+            if (key is null || !seen.Add(key)) continue;
+            var scope = projects.FirstOrDefault(p => p.Id == item.Str("scope"));
+            chats.Add(new RecentChat(item.Str("title"), url, _promptHistory.Names(key), key == current,
+                scope?.Name, Scope: scope));
+        }
+        return chats;
+    }
+
+    // Collapsed projects may expose just a landing link. Use a temporary background
+    // target in LiveAI's persistent Chromium profile to preserve the active conversation.
+    private async Task<JsonElement> ProjectLinksAsync(IPage page, ChatProject project)
+    {
+        var session = await page.Context.NewCDPSessionAsync(page);
+        string? target = null;
+        try
+        {
+            var marker = $"about:blank#liveai-{Guid.NewGuid():N}";
+            var created = await session.SendAsync("Target.createTarget",
+                new Dictionary<string, object> { ["url"] = marker, ["background"] = true });
+            target = created?.GetProperty("targetId").GetString();
+            IPage? tab = null;
+            for (int i = 0; i < 30 && tab == null; i++)
+            {
+                tab = page.Context.Pages.FirstOrDefault(p => p.Url == marker);
+                if (tab == null) await Task.Delay(75, _stop.Token);
+            }
+            if (tab == null) throw new TimeoutException("Project page did not open");
+            await tab.GotoAsync(project.Id, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 12_000 });
+            var script = PageScripts.Get("chat.recent_script");
+            for (int i = 0; ; i++)
+            {
+                if (new Uri(tab.Url).GetLeftPart(UriPartial.Path).TrimEnd('/') != project.Id)
+                    throw new PlaywrightException("Project page changed");
+                var links = await tab.EvaluateAsync<JsonElement>(script, "chatgpt");
+                if (i >= 20 || links.Items().Any(l => !l.Bool("isProject") && l.Str("scope") == project.Id))
+                    return links;
+                await Task.Delay(200, _stop.Token);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (target != null) await session.SendAsync("Target.closeTarget",
+                    new Dictionary<string, object> { ["targetId"] = target });
+            }
+            finally { await session.DetachAsync(); }
+        }
+    }
+
+    private async Task<JsonElement> SidebarAsync(IPage page, IChatProvider provider)
+    {
         var script = PageScripts.Get("chat.recent_script");
         var links = await page.EvaluateAsync<JsonElement>(script, provider.Id);
         if (!links.Items().Any())
@@ -60,26 +154,16 @@ public sealed partial class ChatBrowser
                     "button:has(mat-icon[fonticon='side_nav'])"));
             }
         }
-        var current = ChatProviders.ConversationKey(provider.Id, page.Url);
-        var seen = new HashSet<string>();
-        var chats = new List<RecentChat>();
-        foreach (var item in links.Items())
-        {
-            var url = item.Str("url");
-            var key = ChatProviders.ConversationKey(provider.Id, url);
-            if (key is null || !seen.Add(key)) continue;
-            chats.Add(new RecentChat(item.Str("title"), url, _promptHistory.Names(key), key == current));
-        }
-        return chats;
+        return links;
     }
 
     public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(async () =>
     {
         if (FindPage(sessionId) is { } page)
-            await OpenRecentChatAsync(page, ProviderFor(page), chat.Target);
+            await OpenRecentChatAsync(page, ProviderFor(page), chat.Target, chat.Title, chat.Scope);
     });
 
-    internal async Task OpenRecentChatAsync(IPage page, IChatProvider provider, string url)
+    internal async Task OpenRecentChatAsync(IPage page, IChatProvider provider, string url, string? title = null, ChatProject? project = null)
     {
         var key = ChatProviders.ConversationKey(provider.Id, url);
         if (key is null) throw new ArgumentException("Expected a conversation on the current site.", nameof(url));
@@ -93,7 +177,7 @@ public sealed partial class ChatBrowser
             var history = await WaitForHistoryAsync(page, provider, key);
             if (await provider.IsLoggedInAsync(page) != true)
                 throw new InvalidOperationException("Sign-in required");
-            await FinishOpeningAsync(page, provider, options, key, history);
+            await FinishOpeningAsync(page, provider, options, key, history, title, project);
         }
         catch (Exception error) when (error is PlaywrightException or TimeoutException or InvalidOperationException)
         {
@@ -147,21 +231,5 @@ public sealed partial class ChatBrowser
         if (!PromptHistory.Matches(messages, prompt.Text)) return;
         _promptHistory.Remember(key, prompt.Text, prompt.Name);
         _pendingPromptRecord = null;
-    }
-
-    private IReadOnlyList<ChatMessage> VisibleHistory(string key, IReadOnlyList<ChatMessage> history)
-    {
-        // Keep setup exchanges silent and out of the overlay just as in a fresh chat.
-        var visible = new List<ChatMessage>();
-        for (var i = 0; i < history.Count; i++)
-        {
-            var message = history[i];
-            if (message.IsUser && _promptHistory.Contains(key, message.Text))
-            {
-                if (i + 1 < history.Count && !history[i + 1].IsUser) i++;
-            }
-            else visible.Add(message);
-        }
-        return visible;
     }
 }

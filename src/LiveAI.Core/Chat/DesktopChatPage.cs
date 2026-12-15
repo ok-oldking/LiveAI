@@ -1,7 +1,7 @@
 namespace LiveAI.Core.Chat;
 
 /// <summary>Controls in accessibility tree order. Id identifies a live control, never a screen coordinate.</summary>
-public sealed record DesktopControl(string Id, string Role, string Name, bool Enabled = true, bool Current = false);
+public sealed record DesktopControl(string Id, string Role, string Name, bool Enabled = true, bool Current = false, bool Collapsed = false);
 
 public interface IDesktopChatWindow
 {
@@ -26,6 +26,11 @@ internal sealed class DesktopChatPage
 {
     public required string Editor { get; init; }
     public required string Title { get; init; }
+    public string? DraftProject { get; init; }
+    public string ConversationTitle => DraftProject == null ? Title : "";
+    public ChatProject? Project => DraftProject != null
+        ? Chats.FirstOrDefault(c => c.StartsChat && c.Project == DraftProject && c.Scope?.Source == Mode)?.Scope
+        : Chats.FirstOrDefault(c => c.IsCurrent && c.Title == Title)?.Scope;
     public required string Mode { get; init; }
     public string? Dictate { get; init; }
     public DesktopControl? ModelButton { get; init; }
@@ -41,6 +46,8 @@ internal sealed class DesktopChatPage
     public bool HasExactly(IReadOnlyList<string> files) =>
         Attachments.Length == files.Count && files.All(path =>
             Attachments.Any(name => name.EndsWith(Path.GetFileName(path), StringComparison.Ordinal)));
+    public List<DesktopControl> CollapsedSections { get; } = [];
+    public Dictionary<string, string> CollapsedProjects { get; } = [];
     public List<RecentChat> Chats { get; } = [];
     public List<ChatMessage> Messages { get; } = [];
     public string? LastUserId { get; private set; }
@@ -65,6 +72,7 @@ internal sealed class DesktopChatPage
         // The utility bar moves below the editor as soon as text is entered.
         var project = nodes.Skip(main).LastOrDefault(n => n.Role == "button" &&
             (n.Name.StartsWith("Change project: ") || n.Name.StartsWith("更改项目")))?.Name;
+        var draftProject = project?.Split([':', '：'], 2).Last().Trim();
         var codex = actions.Any(n => n.Name is "Change permissions" or "更改权限")
             || nodes[editor].Name is "Work with Codex" or "与 Codex 协作";
         var model = actions.FirstOrDefault(n => n.Name is "Select ChatGPT model" or "选择 ChatGPT 模型"
@@ -80,7 +88,8 @@ internal sealed class DesktopChatPage
             ModelLabel = modelName,
             NeedsInput = editor != firstEditor,
             Mode = codex ? "Codex" : "ChatGPT",
-            Title = project?.Replace("Change project: ", "") ?? (title is "ChatGPT" or "Codex" ? "" : title),
+            DraftProject = draftProject,
+            Title = draftProject ?? (title is "ChatGPT" or "Codex" ? "" : title),
             NewChat = sidebar.FirstOrDefault(n => n.Role == "button" && n.Name is "New chat" or "新聊天" or "新建聊天")?.Id,
             Send = actions.FirstOrDefault(n => n.Name is "Send" or "Send message" or "Send prompt" or "发送" or "发送消息")?.Id,
             Stop = actions.FirstOrDefault(n => n.Name is "Stop" or "Stop generating" or "Stop response" or "停止" or "停止生成" or "停止回复")?.Id,
@@ -99,6 +108,7 @@ internal sealed class DesktopChatPage
     private void ReadSidebar(List<DesktopControl> nodes)
     {
         string section = "";
+        ChatProject? scope = null;
         // Project rows have their own New chat button. Nested thread rows have
         // Pin/Archive actions. Never invoke a row's menu or destructive controls.
         for (int i = 0; i < nodes.Count; i++)
@@ -107,21 +117,33 @@ internal sealed class DesktopChatPage
             if (n.Role == "list")
             {
                 section = n.Name.StartsWith("Chats in ") ? n.Name[9..] : n.Name;
+                scope = Chats.LastOrDefault(c => c.StartsChat && c.Project == section)?.Scope;
+                // A pinned ChatGPT project can expose its chat list before its
+                // project action has mounted. Still allow browsing its conversations.
+                if (scope == null && n.Name.StartsWith("Chats in ") && section.Length > 0)
+                    scope = new ChatProject(n.Id, section, "ChatGPT");
                 continue;
             }
             if (n.Role != "button" || !n.Enabled) continue;
+            if (n.Collapsed && n.Name is "Pinned" or "Projects" or "已置顶" or "项目" &&
+                nodes.Take(i).LastOrDefault(x => x.Role == "heading")?.Name == n.Name)
+                CollapsedSections.Add(n);
             var prefix = ProjectActions.FirstOrDefault(p => n.Name.StartsWith(p, StringComparison.Ordinal));
             if (prefix != null || (n.Name.StartsWith("在") && n.Name.EndsWith("新聊天")))
             {
-                var project = prefix == null ? "" : n.Name[prefix.Length..];
-                Chats.Add(new RecentChat(n.Name, n.Id, [], false, project, StartsChat: true));
+                var project = prefix == null ? n.Name[1..^3].Trim().Trim('“', '”', '「', '」') : n.Name[prefix.Length..];
+                var source = prefix == "New chat in " ? "ChatGPT" : "Codex";
+                var target = new ChatProject(n.Id, project, source);
+                var row = nodes.Take(i).LastOrDefault(x => x.Role == "button" && x.Name == project);
+                if (row?.Collapsed == true) CollapsedProjects[n.Id] = row.Id;
+                Chats.Add(new RecentChat(n.Name, n.Id, [], false, project, StartsChat: true, Scope: target));
                 continue;
             }
             int next = i + 1;
             while (next < nodes.Count && nodes[next].Role is "status" or "description") next++;
             if (next >= nodes.Count || nodes[next].Role != "button" ||
                 nodes[next].Name is not ("Pin chat" or "Unpin chat" or "置顶聊天" or "取消置顶聊天")) continue;
-            Chats.Add(new RecentChat(n.Name, n.Id, [], n.Current, section));
+            Chats.Add(new RecentChat(n.Name, n.Id, [], n.Current, section, Scope: scope));
         }
     }
 

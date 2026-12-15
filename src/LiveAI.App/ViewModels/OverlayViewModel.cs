@@ -64,6 +64,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
         RefreshPrompts();
+        ConversationTitle = T("New conversation");
+        ModelLabel = T("Model");
         WireChat(host.Chat);
         host.ChatChanged += chat =>
         {
@@ -74,6 +76,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 ResetDictation();
             }
             IsConnected = false;
+            SelectedProject = null;
             OnChatSessionChanged(null);
             OnPropertyChanged(nameof(IsDesktopChat));
             OnPropertyChanged(nameof(HasModelPicker));
@@ -136,8 +139,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
     [ObservableProperty] private IReadOnlyList<Choice> _promptChoices = [];
-    [ObservableProperty] private Choice? _selectedPrompt;
-    [ObservableProperty] private string _desktopTitle = "Codex Desktop";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PromptLabel))] private Choice? _selectedPrompt;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectLabel))] private ChatProject? _selectedProject;
+    [ObservableProperty] private string _conversationTitle = "";
+    public string ProjectLabel => T("Project - {0}", SelectedProject?.Name ?? T("None"));
+    public string PromptLabel => T("Prompt - {0}", SelectedPrompt?.Label ?? T("None"));
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
@@ -210,6 +216,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void RefreshLocalizedText()
     {
         RefreshPrompts();
+        OnPropertyChanged(nameof(ProjectLabel));
+        OnPropertyChanged(nameof(PromptLabel));
+        if (Session?.Title == null) ConversationTitle = Retranslate(ConversationTitle);
         Status = Retranslate(Status);
         BrowserStatus = Retranslate(BrowserStatus);
         ReplyActivity = Retranslate(ReplyActivity);
@@ -270,15 +279,28 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.StatusChanged += message => Post(() =>
         {
             BrowserStatus = T(message);
-            if (IsDesktopChat && IsConnected) DesktopTitle = T(message);
             if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
         });
         chat.ConnectionChanged += connected => Post(() => IsConnected = connected);
         chat.SessionChanged += session => Post(() => OnChatSessionChanged(session));
-        if (chat is IChatHistory history) history.RecentChatsLoaded += (id, chats, error) => Post(() =>
+        if (chat is IChatHistory history)
         {
-            if (id == Session?.Id) RecentChatsLoaded?.Invoke(chats, error);
-        });
+            history.RecentChatsLoaded += (id, chats, error) => Post(() =>
+            {
+                if (id != Session?.Id) return;
+                if (chats.FirstOrDefault(c => c.IsCurrent && !c.StartsChat) is { } current)
+                    ConversationTitle = current.Title;
+                RecentChatsLoaded?.Invoke(chats.Where(c => !c.StartsChat).ToList(), error);
+            });
+            history.ProjectsLoaded += (id, projects, error) => Post(() =>
+            {
+                if (id == Session?.Id) ProjectsLoaded?.Invoke(projects, error);
+            });
+            history.ConversationTitleChanged += (id, title) => Post(() =>
+            {
+                if (id == Session?.Id && !string.IsNullOrWhiteSpace(title)) ConversationTitle = title;
+            });
+        }
         chat.OpeningFailed += message => Post(() => ShowError(message));
         chat.SendFinished += (success, text, message) => Post(() =>
         {
@@ -353,14 +375,15 @@ public sealed partial class OverlayViewModel : ObservableObject
             ForgetAddedScreenshots(clearInBrowser: false);
             ClearConversation();
             ModelState = ModelPickerState.Empty;
-            DesktopTitle = "Codex Desktop";
+            ConversationTitle = T("New conversation");
             ModelLabel = IsDesktopChat ? T("Model") : "";
             SetStatus("");
             return;
         }
         SetStatus("");
-        if (IsDesktopChat) DesktopTitle = session.Label is { } title ? T(title) : "Codex Desktop";
-        else ModelLabel = _host.Chat.DisplayName(session.ProviderId);
+        ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
+        SelectedProject = session.Project;
+        ModelLabel = IsDesktopChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -383,10 +406,16 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     public event Action<IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
+    public event Action<IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
+
+    public void RefreshProjects()
+    {
+        if (Session is { } session) (_host.Chat as IChatHistory)?.RequestProjects(session.Id);
+    }
 
     public void RefreshRecentChats()
     {
-        if (Session is { } session) (_host.Chat as IChatHistory)?.RequestRecentChats(session.Id);
+        if (Session is { } session) (_host.Chat as IChatHistory)?.RequestRecentChats(session.Id, SelectedProject);
     }
 
     public void OpenRecentChat(RecentChat chat)
@@ -459,8 +488,17 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task NewChatAsync() => _host.OpenChatAsync(Session?.ProviderId ??
-        (IsDesktopChat ? DesktopChatBackend.Id : ChatProviders.DefaultId));
+    private Task NewChatAsync()
+    {
+        if (SelectedProject != null && _host.Chat is IChatHistory history)
+        {
+            if (Session == null) { ShowError("Wait for the chat to be ready"); return Task.CompletedTask; }
+            _host.RefreshChatSettings();
+            history.OpenProjectChat(Session.Id, SelectedProject);
+            return Task.CompletedTask;
+        }
+        return _host.OpenChatAsync(Session?.ProviderId ?? (IsDesktopChat ? DesktopChatBackend.Id : Settings.DefaultProvider));
+    }
 
     [RelayCommand]
     private void AttachDesktop() => _host.Chat.RequestReconnect();
@@ -939,6 +977,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var shown = pictures.Select(DataUrl).ToList();
 
         ArchiveCurrentExchange();
+        if (ConversationTitle == T("New conversation")) ConversationTitle = text.ReplaceLineEndings(" ");
         Prompt = text;
         PromptPictures = shown;
         ReplyText = "";
@@ -1028,6 +1067,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsConnected = true;
         BrowserStatus = "Demo";
         Session = new ChatSession("demo-1", "chatgpt");
+        ConversationTitle = "Boss strategy and attack patterns";
+        SelectedProject = new ChatProject("demo", "wow forever", "ChatGPT");
         OnPropertyChanged(nameof(HasModelPicker));
         ModelLabel = "GPT-5 · Thinking";
         Prompt = "How do I beat this boss? It keeps one-shotting me in the second phase.";
