@@ -26,6 +26,9 @@ selected opening prompt as a separate message without a screenshot. Your questio
 in that conversation until you click **New chat**, open a site, or reconnect the browser.
 The opening exchange stays in the browser and is never read aloud by LiveAI.
 
+Choose a prompt from the dropdown beside **New chat**, then click **New chat** to use it.
+The default prompt asks the assistant to interpret dictation errors using context and screenshots.
+It also asks for a short spoken summary before any chart, image, table, or code block.
 Under **Settings → Prompts**, choose **Default**, **Spoiler-free hints**, or **Screen translator**.
 Use **Add prompt** to copy the current prompt, then edit the name and text. Changes save
 automatically and take effect in the next chat. Only **Default** is read-only. English and

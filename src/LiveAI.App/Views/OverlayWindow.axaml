@@ -20,7 +20,7 @@
         FontSize="14"
         Foreground="{StaticResource TextBrush}">
 
-  <!-- Menus (chats, models) and dropdowns opened from the overlay look like the overlay itself. -->
+  <!-- Menus and dropdowns opened from the overlay look like the overlay itself. -->
   <Window.Resources>
     <LinearGradientBrush x:Key="MenuFlyoutPresenterBackground" StartPoint="0%,0%" EndPoint="0%,100%">
       <GradientStop Offset="0" Color="#F7111C42" />
@@ -149,21 +149,40 @@
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,4,0"
                      ToolTip.Tip="{Binding BrowserStatus}" />
-            <Button Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding !IsDictating}"
+            <Button Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding !IsDictating}" AutomationProperties.Name="{l:Tr 'New chat'}"
                     ToolTip.Tip="{l:Tr 'Start a new chat with the selected prompt'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <PathIcon Data="{StaticResource IconPlus}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Text="{l:Tr 'New chat'}" />
-              </StackPanel>
-            </Button>
-            <Button x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}" IsVisible="{Binding Session, Converter={x:Static ObjectConverters.IsNotNull}}">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <PathIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Text="{Binding ModelLabel, TargetNullValue=''}" MaxWidth="180" TextTrimming="CharacterEllipsis" />
-                <PathIcon Data="{StaticResource IconChevronDown}" Width="10" Height="10" />
+                <TextBlock x:Name="NewChatLabel" Text="{l:Tr 'New chat'}" />
               </StackPanel>
             </Button>
           </StackPanel>
+
+          <Grid Grid.Column="1" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="6,0" MaxWidth="350"
+                HorizontalAlignment="Left" VerticalAlignment="Center">
+            <ComboBox x:Name="PromptPicker" Classes="chip" MinWidth="0" HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="{l:Tr 'Opening prompt'}" ToolTip.Tip="{l:Tr 'Choose the prompt for the next chat'}"
+                      ItemsSource="{Binding PromptChoices}" SelectedItem="{Binding SelectedPrompt}">
+              <ComboBox.SelectionBoxItemTemplate>
+                <DataTemplate x:DataType="vm:Choice">
+                  <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+              </ComboBox.SelectionBoxItemTemplate>
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:Choice">
+                  <TextBlock Text="{Binding Label}" MaxWidth="300" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}"
+                    IsVisible="{Binding Session, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                <PathIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding ModelLabel, TargetNullValue=''}" TextTrimming="CharacterEllipsis" />
+                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" />
+              </Grid>
+            </Button>
+          </Grid>
 
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
             <ToggleButton Classes="icon" IsChecked="{Binding AutoHide}" ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">

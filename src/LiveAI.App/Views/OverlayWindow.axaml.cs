@@ -66,6 +66,8 @@ public partial class OverlayWindow : Window
         };
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
         Header.PointerPressed += BeginDrag;
+        // At narrow widths keep the plus button and give both pickers room for their labels.
+        Header.SizeChanged += (_, e) => NewChatLabel.IsVisible = e.NewSize.Width >= 490;
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.KeyDown += OnInputKeyDown;
@@ -222,7 +224,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ModelMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        ModelMenu.IsOpen || PromptPicker.IsDropDownOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)

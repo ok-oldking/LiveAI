@@ -6,6 +6,25 @@ namespace LiveAI.Tests;
 
 public class PromptTests
 {
+    [Theory]
+    [InlineData("en", "dictate", "Charts, images", "listening alone")]
+    [InlineData("zh", "语音输入", "图表、图片", "只听语音")]
+    public void ExistingProfilesGetVoiceGuidanceOnlyInTheDefault(string language, string dictation, string visuals, string listening)
+    {
+        var settings = new AppSettings();
+        var prompts = settings.Prompts[language];
+        prompts.Items[0] = prompts.Selected with { Text = "Previous default" };
+        prompts.Add("My copy", "Previous default");
+        var custom = prompts.Selected;
+
+        settings.Normalize();
+
+        Assert.Contains(dictation, prompts.Items[0].Text);
+        Assert.Contains(visuals, prompts.Items[0].Text);
+        Assert.Contains(listening, prompts.Items[0].Text);
+        Assert.Equal(custom, prompts.Selected);
+    }
+
     [Fact]
     public void EachLanguageHasOneProtectedDefaultAndEditablePresets()
     {

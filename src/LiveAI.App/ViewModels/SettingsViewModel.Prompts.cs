@@ -34,9 +34,16 @@ public sealed partial class SettingsViewModel
         _loading = loading;
     }
 
+    private void SyncPromptSelection()
+    {
+        if (SelectedPrompt?.Id == Prompts.SelectedId) return;
+        if (PromptChoices.FirstOrDefault(p => p.Id == Prompts.SelectedId) is { } selected)
+            SelectedPrompt = selected;
+    }
+
     partial void OnSelectedPromptChanged(PromptEditor? value)
     {
-        if (value is not null) Save(_ => Prompts.SelectedId = value.Id);
+        if (value is not null && value.Id != Prompts.SelectedId) Save(_ => Prompts.SelectedId = value.Id);
     }
 
     private void SavePrompt(PromptEditor editor)

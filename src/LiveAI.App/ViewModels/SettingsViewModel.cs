@@ -57,6 +57,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) => { _applyTimer.Stop(); _host.ApplySettings(); RefreshVoiceStatus(); };
         Load();
+        _host.Store.Changed += SyncPromptSelection;
     }
 
     private AppSettings S => _host.Settings;
@@ -289,7 +290,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     /// <summary>Stop listening to the download when the window closes.</summary>
-    public void Detach() => _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
+    public void Detach()
+    {
+        _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
+        _host.Store.Changed -= SyncPromptSelection;
+    }
 
     private void RefreshVoiceStatus()
     {

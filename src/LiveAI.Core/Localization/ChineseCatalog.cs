@@ -53,6 +53,7 @@ public static class ChineseCatalog
             "“{0}”以管理员身份运行，LiveAI 无法接收在其中按下的快捷键。请同样以管理员身份运行 LiveAI。",
         ["Wait for the chat to be ready"] = "请等待对话准备就绪",
         ["Start a new chat with the selected prompt"] = "使用所选提示词开始新对话",
+        ["Choose the prompt for the next chat"] = "选择下一次新对话的开场提示词",
         ["Starting a new chat…"] = "正在开始新对话…",
         ["Sending the opening prompt…"] = "正在发送开场提示词…",
         ["Waiting for the opening reply…"] = "正在等待开场提示词的回复…",

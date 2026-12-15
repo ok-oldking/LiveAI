@@ -63,6 +63,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _elevationTimer.Tick += (_, _) => CheckElevatedForeground();
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
+        RefreshPrompts();
         WireBrowser(host.Browser);
         WireVoice();
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
@@ -74,6 +75,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
             OnPropertyChanged(nameof(ComposerHint));
+            RefreshPrompts();
             if (IsLocked != Settings.WindowLocked) IsLocked = Settings.WindowLocked;
             if (AutoHide != Settings.AutoHide) AutoHide = Settings.AutoHide;
         });
@@ -112,6 +114,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
+    [ObservableProperty] private IReadOnlyList<Choice> _promptChoices = [];
+    [ObservableProperty] private Choice? _selectedPrompt;
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
@@ -183,6 +187,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void RefreshLocalizedText()
     {
+        RefreshPrompts();
         Status = Retranslate(Status);
         BrowserStatus = Retranslate(BrowserStatus);
         ReplyActivity = Retranslate(ReplyActivity);
@@ -331,6 +336,30 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowPromptBubble));
         HistoryChanged?.Invoke();
+    }
+
+    private bool _refreshingPrompts;
+
+    private void RefreshPrompts()
+    {
+        var prompts = Settings.Prompts[Instance.Language];
+        var choices = prompts.Items.Select(p => new Choice(p.Id, p.Name)).ToList();
+        // A ComboBox can reselect the old item while its list is being replaced.
+        _refreshingPrompts = true;
+        try
+        {
+            if (!PromptChoices.SequenceEqual(choices)) PromptChoices = choices;
+            SelectedPrompt = PromptChoices.First(p => p.Value == prompts.SelectedId);
+        }
+        finally { _refreshingPrompts = false; }
+    }
+
+    partial void OnSelectedPromptChanged(Choice? value)
+    {
+        var prompts = Settings.Prompts[Instance.Language];
+        if (_refreshingPrompts || value is null || value.Value == prompts.SelectedId) return;
+        _host.Store.Update(_ => prompts.SelectedId = value.Value);
+        _host.Browser.Reconfigure(_host.CreateBrowserOptions());
     }
 
     [RelayCommand]
