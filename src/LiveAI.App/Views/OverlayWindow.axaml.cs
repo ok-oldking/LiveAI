@@ -93,6 +93,14 @@ public partial class OverlayWindow : Window
         vm.RecentChatsLoaded += BuildRecentMenu;
         ModelMenu.Opening += (_, _) => { if (_vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
         PositionChanged += (_, _) => _geometryTimer.Start();
+        Resized += (_, _) =>
+        {
+            // A native resize during a window drag can turn off automatic height even
+            // with CanResize=false. Only the conversation has a user-chosen height.
+            if (SizeToContent == SizeToContent.Height) return;
+            SizeToContent = SizeToContent.Height;
+            InvalidateMeasure();
+        };
         SizeChanged += KeepBottomEdge;
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(() =>
         {

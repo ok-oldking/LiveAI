@@ -141,7 +141,7 @@
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
 
     <Border x:Name="Panel" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
-      <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
 
         <!-- Header: what is being talked to, and the window controls. Only in the full view. -->
         <Grid x:Name="Header" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Background="Transparent" Height="36"
