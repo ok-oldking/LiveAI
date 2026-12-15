@@ -63,11 +63,13 @@ public sealed class AppHost : IAsyncDisposable
     public BrowserOptions CreateBrowserOptions()
     {
         var browsers = Platform.Desktop.FindBrowsers();
+        var prompt = Settings.Prompts[Localizer.Instance.Language].Selected;
         var channels = browsers.Count > 0 ? browsers.Select(b => b.Channel).ToList() : ["chrome", "msedge"];
         return new BrowserOptions(Settings.BrowserHeadless, Settings.DefaultProvider, channels,
-            Settings.Prompts[Localizer.Instance.Language].Selected.Text, new Dictionary<string, ModelChoice>(Settings.ChatModels),
+            prompt.Text, new Dictionary<string, ModelChoice>(Settings.ChatModels),
             // Only the real settings folder inherits Live GPT's sign-ins, not a --config-dir test folder.
-            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName));
+            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName),
+            OpeningPromptName: prompt.Name);
     }
 
     public void OpenChat(string providerId)

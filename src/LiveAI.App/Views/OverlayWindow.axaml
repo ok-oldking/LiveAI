@@ -149,6 +149,11 @@
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,4,0"
                      ToolTip.Tip="{Binding BrowserStatus}" />
+            <Button x:Name="RecentButton" Classes="icon" ToolTip.Tip="{l:Tr 'Recent chats'}"
+                    AutomationProperties.Name="{l:Tr 'Recent chats'}" IsEnabled="{Binding !IsDictating}"
+                    IsVisible="{Binding Session, Converter={x:Static ObjectConverters.IsNotNull}}">
+              <PathIcon Data="{StaticResource IconChat}" />
+            </Button>
             <Button Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding !IsDictating}" AutomationProperties.Name="{l:Tr 'New chat'}"
                     ToolTip.Tip="{l:Tr 'Start a new chat with the selected prompt'}">
               <StackPanel Orientation="Horizontal" Spacing="6">

@@ -23,7 +23,7 @@ is not in use).
 
 LiveAI starts a fresh chat on the configured site at launch. After sign-in, it sends the
 selected opening prompt as a separate message without a screenshot. Your questions stay
-in that conversation until you click **New chat**, open a site, or reconnect the browser.
+in that conversation until you start or select another chat, open a site, or reconnect the browser.
 The opening exchange stays in the browser and is never read aloud by LiveAI.
 
 Choose a prompt from the dropdown beside **New chat**, then click **New chat** to use it.
@@ -34,6 +34,15 @@ Use **Add prompt** to copy the current prompt, then edit the name and text. Chan
 automatically and take effect in the next chat. Only **Default** is read-only. English and
 Simplified Chinese each have their own list and selection in `config.json` under `prompts`.
 Switch the app language in **Settings → General** to edit the other list.
+
+Use the speech bubble beside **New chat** to open **Recent chats**. It shows up to 12
+conversations from the current site's sidebar and the prompt names LiveAI remembers for each.
+When you reopen a chat, LiveAI checks its saved record and the user messages loaded by the site.
+If either contains the selected prompt, LiveAI skips it. Renaming a prompt or changing spacing
+doesn't resend it. Editing the instructions makes it a new prompt.
+
+LiveAI stores conversation IDs, prompt names and text fingerprints in `chat-prompts.json`
+beside `config.json`. If there's no local record, LiveAI can only check messages the site loads.
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).

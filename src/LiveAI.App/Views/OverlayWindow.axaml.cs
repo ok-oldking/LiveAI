@@ -1,10 +1,12 @@
-﻿using Avalonia;
+﻿using System.Collections.ObjectModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Threading;
 using LiveAI.App.Services;
 using LiveAI.App.ViewModels;
+using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
 using static LiveAI.Core.Localization.Localizer;
 
@@ -27,6 +29,8 @@ public partial class OverlayWindow : Window
     private sealed record ResizeDrag(PixelPoint Start, double Width, double Height, bool Horizontal, bool Vertical);
     private ResizeDrag? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
+    private readonly ObservableCollection<MenuItem> _recentItems = [];
+    private readonly MenuFlyout RecentMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
     public OverlayWindow()
     {
@@ -79,6 +83,14 @@ public partial class OverlayWindow : Window
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
         ModelButton.Flyout = ModelMenu;
+        RecentButton.Flyout = RecentMenu;
+        RecentMenu.ItemsSource = _recentItems;
+        RecentMenu.Opening += (_, _) =>
+        {
+            BuildRecentMenu([], "Loading recent chats…");
+            _vm.RefreshRecentChats();
+        };
+        vm.RecentChatsLoaded += BuildRecentMenu;
         ModelMenu.Opening += (_, _) => { if (_vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
         PositionChanged += (_, _) => _geometryTimer.Start();
         SizeChanged += KeepBottomEdge;
@@ -224,7 +236,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ModelMenu.IsOpen || PromptPicker.IsDropDownOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        ModelMenu.IsOpen || RecentMenu.IsOpen || PromptPicker.IsDropDownOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -388,6 +400,32 @@ public partial class OverlayWindow : Window
 
     // ------------------------------------------------------------------
     // Menus
+
+    private void BuildRecentMenu(IReadOnlyList<RecentChat> chats, string status)
+    {
+        _recentItems.Clear();
+        if (chats.Count == 0)
+        {
+            _recentItems.Add(new MenuItem { Header = T(status.Length > 0 ? status : "No recent chats"), IsEnabled = false });
+            return;
+        }
+        _recentItems.Add(new MenuItem { Header = T("Recent chats"), IsEnabled = false });
+        foreach (var chat in chats)
+        {
+            var label = new StackPanel { MaxWidth = 310, Spacing = 2 };
+            label.Children.Add(new TextBlock { Text = chat.Title, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
+            if (chat.PromptNames.Count > 0)
+                label.Children.Add(new TextBlock
+                {
+                    Text = T("Prompts used · {0}", string.Join(", ", chat.PromptNames)),
+                    FontSize = 11, Opacity = 0.75, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
+                });
+            var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
+            ToolTip.SetTip(item, chat.Title);
+            item.Click += (_, _) => _vm.OpenRecentChat(chat);
+            _recentItems.Add(item);
+        }
+    }
 
     private void BuildModelMenu()
     {

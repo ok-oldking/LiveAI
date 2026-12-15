@@ -241,6 +241,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         browser.ConnectionChanged += connected => Post(() => IsConnected = connected);
         browser.SessionChanged += session => Post(() => OnSessionChangedInBrowser(session));
+        browser.RecentChatsLoaded += (id, chats, error) => Post(() =>
+        {
+            if (id == Session?.Id) RecentChatsLoaded?.Invoke(chats, error);
+        });
         browser.OpeningFailed += message => Post(() => ShowError(message));
         browser.SendFinished += (success, _, message) => Post(() => OnSendFinished(success, message));
         browser.ResponseChanged += (activity, text) => Post(() =>
@@ -294,11 +298,44 @@ public sealed partial class OverlayViewModel : ObservableObject
             ClearConversation();
             ModelState = ModelPickerState.Empty;
             ModelLabel = "";
-            SetStatus(T("Starting a new chat…"));
+            SetStatus("");
             return;
         }
         SetStatus("");
         ModelLabel = _host.Browser.Providers[session.ProviderId].DisplayName;
+        if (session.History is { Count: > 0 } messages)
+        {
+            var end = messages.Count;
+            if (!messages[end - 1].IsUser)
+            {
+                var reply = messages[--end];
+                ReplyText = reply.Text;
+                ReplyHtml = reply.Html;
+            }
+            if (end > 0 && messages[end - 1].IsUser)
+            {
+                var question = messages[--end];
+                Prompt = question.Text;
+                PromptPictures = question.Pictures ?? [];
+            }
+            foreach (var message in messages.Take(end)) History.Add(message);
+            OnPropertyChanged(nameof(HasConversation));
+            HistoryChanged?.Invoke();
+        }
+    }
+
+    public event Action<IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
+
+    public void RefreshRecentChats()
+    {
+        if (Session is { } session) _host.Browser.RequestRecentChats(session.Id);
+    }
+
+    public void OpenRecentChat(RecentChat chat)
+    {
+        if (Session is not { } session || IsDictating) return;
+        _host.Browser.Reconfigure(_host.CreateBrowserOptions());
+        _host.Browser.OpenRecentChat(session.Id, chat);
     }
 
     private void OnModelStateChanged(string tabId, ModelPickerState state)

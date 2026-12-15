@@ -16,7 +16,8 @@ public sealed record BrowserOptions(
     string OpeningPrompt,
     IReadOnlyDictionary<string, ModelChoice> Models,
     /// <summary>Copy the Python app's signed-in profile when LiveAI's own was never used.</summary>
-    bool ImportLegacyProfile = false);
+    bool ImportLegacyProfile = false,
+    string OpeningPromptName = "Opening prompt");
 
 /// <summary>
 /// Owns the browser connection and runs every page operation on one worker loop, as the
@@ -45,6 +46,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     private ChatSession? _session;
     private IChatProvider? _openingProvider;
     private bool _awaitingOpeningReply;
+    private string? _openingMarker;
     private long? _openingCompleteSince;
     private long _nextLoginCheck;
     private long _readyDeadline;
@@ -79,10 +81,12 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     public event Action<string, ModelPickerState>? ModelStateChanged;
     public event Action<bool, string>? ModelSelected;
 
-    public ChatBrowser(BrowserOptions options, IReadOnlyDictionary<string, IChatProvider>? providers = null)
+    public ChatBrowser(BrowserOptions options, IReadOnlyDictionary<string, IChatProvider>? providers = null,
+        string? promptHistoryPath = null)
     {
         _options = options;
         _providers = providers ?? ChatProviders.CreateAll();
+        _promptHistory = new PromptHistory(promptHistoryPath ?? Path.Combine(AppPaths.ConfigDirectory, "chat-prompts.json"));
     }
 
     public IReadOnlyDictionary<string, IChatProvider> Providers => _providers;
@@ -285,8 +289,18 @@ public sealed partial class ChatBrowser : IAsyncDisposable
 
     internal async Task BeginChatAsync(IPage page, IChatProvider provider)
     {
+        ResetChat(page);
+        _retriedHome = false;
+        await NavigateHomeAsync(page, provider);
+    }
+
+    private void ResetChat(IPage page)
+    {
         _page = page;
         _session = null;
+        _openingProvider = null;
+        _openingMarker = null;
+        _pendingPromptRecord = null;
         _awaitingOpeningReply = false;
         _openingCompleteSince = null;
         _pendingSend = null;
@@ -294,8 +308,6 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         _activeReading = null;
         _dictationInitialText.Clear();
         SessionChanged?.Invoke(null);
-        _retriedHome = false;
-        await NavigateHomeAsync(page, provider);
     }
 
     private async Task NavigateHomeAsync(IPage page, IChatProvider provider)
@@ -333,7 +345,11 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             }
             return;
         }
-        if (_openingProvider is not { } provider) return;
+        if (_openingProvider is not { } provider)
+        {
+            await RememberNewChatAsync(page);
+            return;
+        }
         var signedIn = await provider.IsLoggedInAsync(page);
         if (signedIn == false || (signedIn is null && !provider.MatchesUrl(page.Url)))
         {
@@ -359,7 +375,12 @@ public sealed partial class ChatBrowser : IAsyncDisposable
 
         // A timeout after clicking Send is ambiguous. Never submit a second copy automatically.
         _openingProvider = null;
-        var options = _options;
+        await FinishOpeningAsync(page, provider, _options);
+    }
+
+    private async Task FinishOpeningAsync(IPage page, IChatProvider provider, BrowserOptions options,
+        string? recentKey = null, IReadOnlyList<ChatMessage>? history = null)
+    {
         // Read the picker before sending. Opening menus during generation can interrupt
         // the composer, and saved models may no longer be offered by the site.
         var models = ModelPickerState.Empty;
@@ -380,12 +401,39 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         }
         try
         {
-            SetStatus("Sending the opening prompt…");
             _stop.Token.ThrowIfCancellationRequested();
-            if (!await provider.IsNewChatReadyAsync(page)) throw new InvalidOperationException("Chat changed during setup");
-            await provider.SendAsync(page, options.OpeningPrompt, null, preserveAttachments: false, _stop.Token);
-            _awaitingOpeningReply = true;
-            _session = new ChatSession(Guid.NewGuid().ToString("N"), provider.Id);
+            var alreadySent = false;
+            if (recentKey is null)
+            {
+                if (!await provider.IsNewChatReadyAsync(page)) throw new InvalidOperationException("Chat changed during setup");
+            }
+            else
+            {
+                // Older turns may have arrived while the model picker was open.
+                var latest = await ReadHistoryAsync(page, provider.Id, full: false);
+                if (!latest.Where(m => m.IsUser).SequenceEqual(history!.Where(m => m.IsUser)))
+                    history = await WaitForHistoryAsync(page, provider, recentKey);
+                if (ChatProviders.ConversationKey(provider.Id, page.Url) != recentKey)
+                    throw new InvalidOperationException("Chat changed during setup");
+                alreadySent = _promptHistory.Contains(recentKey, options.OpeningPrompt)
+                    || PromptHistory.Matches(history!, options.OpeningPrompt);
+            }
+
+            if (!alreadySent)
+            {
+                SetStatus("Sending the opening prompt…");
+                _openingMarker = await provider.TurnMarkerAsync(page);
+                await provider.SendAsync(page, options.OpeningPrompt, null, preserveAttachments: false, _stop.Token);
+                _awaitingOpeningReply = true;
+            }
+
+            var key = recentKey ?? ChatProviders.ConversationKey(provider.Id, page.Url);
+            if (key is not null) _promptHistory.Remember(key, options.OpeningPrompt, options.OpeningPromptName);
+            // A new chat may get its URL after Send returns.
+            else _pendingPromptRecord = (options.OpeningPrompt, options.OpeningPromptName, Environment.TickCount64 + 60_000);
+
+            _session = new ChatSession(Guid.NewGuid().ToString("N"), provider.Id,
+                history is null ? null : VisibleHistory(recentKey!, history));
             SessionChanged?.Invoke(_session);
             ModelStateChanged?.Invoke(_session.Id, models);
             SetStatus(_headlessActive ? "Connected (hidden browser)" : "Connected");
@@ -420,6 +468,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         }
         _page = null;
         _openingProvider = null;
+        _pendingPromptRecord = null;
         if (_session is not null)
         {
             _session = null;
@@ -779,7 +828,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         if (_awaitingOpeningReply)
         {
             Step("send: wait for the opening reply");
-            var opening = await provider.ResponseSnapshotAsync(page, null);
+            var opening = await provider.ResponseSnapshotAsync(page, _openingMarker);
             if (opening.ErrorMessage is { } error)
             {
                 _pendingSend = null;
