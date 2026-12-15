@@ -6,8 +6,8 @@ using LiveAI.Core.Chat;
 namespace LiveAI.Platform.Windows;
 
 /// <summary>Windows UI Automation for the signed-in ChatGPT/Codex Electron window.
-/// Invoke controls directly, without global keystrokes, clipboard changes or a debugging port.</summary>
-public sealed class WindowsCodexWindow : IDesktopChatWindow
+/// Invoke controls directly, using Edit → Paste instead of global keystrokes.</summary>
+public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopImageUpload
 {
     private IUIAutomation? _automation;
     private readonly Dictionary<string, IUIAutomationElement> _controls = new();
@@ -71,12 +71,12 @@ public sealed class WindowsCodexWindow : IDesktopChatWindow
             var role = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) as string;
             if (role == "textbox" && element.CachedClassName?.StartsWith("ProseMirror") == true) role = "composer";
             if (role is not ("button" or "composer" or "main" or "document" or "heading" or "description"
-                or "banner" or "list" or "listitem" or "group" or "status")) continue;
+                or "progressbar" or "menuitem" or "banner" or "list" or "listitem" or "group" or "status")) continue;
             if (element.GetCachedPropertyValue(UIA_PropertyIds.UIA_RuntimeIdPropertyId) is not int[] runtimeId)
                 continue;
             var id = string.Join(".", runtimeId);
             bool current = false;
-            if (role is "button" or "composer")
+            if (role is "button" or "composer" or "menuitem")
             {
                 _controls[id] = element;
                 var aria = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaPropertiesPropertyId) as string;
@@ -91,7 +91,6 @@ public sealed class WindowsCodexWindow : IDesktopChatWindow
         (IUIAutomationValuePattern)_controls[id].GetCurrentPattern(UIA_PatternIds.UIA_ValuePatternId);
 
     public string Draft(string editorId) => Editor(editorId).CurrentValue;
-    public void SetDraft(string editorId, string text) => Editor(editorId).SetValue(text);
 
     public void Invoke(string buttonId)
     {
@@ -99,19 +98,47 @@ public sealed class WindowsCodexWindow : IDesktopChatWindow
         if (button.CurrentIsEnabled == 0) throw new InvalidOperationException();
         // Some Codex sidebar entries expose only the legacy default action.
         // Pick one supported pattern before acting. Never repeat a failed invocation.
-        if (button.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId) is IUIAutomationInvokePattern invoke)
+        if (button.CurrentName is "Send" or "Send message" or "Send prompt" or "发送" or "发送消息")
+            InvokeInBackground(button);
+        else if (button.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId) is IUIAutomationInvokePattern invoke)
             invoke.Invoke();
-        else InvokeSidebarButton(button);
+        else InvokeAccessibleControl(button);
+    }
+
+    private void InvokeInBackground(IUIAutomationElement control)
+    {
+        var previous = Native.GetForegroundWindow();
+        var renderer = FindWindowEx(_window, 0, "Chrome_RenderWidgetHostHWND", null);
+        try { InvokeAccessibleControl(control); }
+        finally
+        {
+            // Some Electron builds activate on a menu action. Only undo a switch
+            // to this very window, never a switch to another application.
+            if (previous != 0 && previous != _window && previous != renderer)
+            {
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    var active = Native.GetForegroundWindow();
+                    if (active == _window || (active != 0 && active == renderer))
+                    {
+                        if (Native.IsWindow(previous)) Native.SetForegroundWindow(previous);
+                        break;
+                    }
+                    if (active != 0 && active != previous) break;
+                    Thread.Sleep(12);
+                }
+            }
+        }
     }
 
     // Chromium advertises certain expandable chat rows as buttons without UIA
     // Invoke. Find the same accessible button inside this renderer only. Hit
     // testing doesn't move the pointer or send input to a covering window.
-    private void InvokeSidebarButton(IUIAutomationElement button)
+    private void InvokeAccessibleControl(IUIAutomationElement button)
     {
         var renderer = FindWindowEx(_window, 0, "Chrome_RenderWidgetHostHWND", null);
         var iid = typeof(IAccessible).GUID;
-        const int client = -4, pushButton = 43;
+        const int client = -4, pushButton = 43, menuItem = 12;
         if (renderer == 0 || AccessibleObjectFromWindow(renderer, client, ref iid, out var accessible) < 0)
             throw new InvalidOperationException();
         var rect = button.CurrentBoundingRectangle;
@@ -122,7 +149,7 @@ public sealed class WindowsCodexWindow : IDesktopChatWindow
             accessible = child;
         for (int i = 0; i < 6; i++)
         {
-            if (accessible.get_accRole(0) is pushButton && accessible.get_accName(0) == button.CurrentName)
+            if (accessible.get_accRole(0) is pushButton or menuItem && accessible.get_accName(0) == button.CurrentName)
             {
                 accessible.accLocation(out var left, out var top, out var width, out var height, 0);
                 if (Math.Abs(left - rect.left) > 2 || Math.Abs(top - rect.top) > 2 ||

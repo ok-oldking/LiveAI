@@ -1,3 +1,4 @@
+using System.Text.Json;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 
@@ -8,13 +9,16 @@ public class DesktopChatTests
     private const string Question = "测试 LiveAI";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
 
-    private sealed class Window : IDesktopChatWindow
+    private class Window : IDesktopChatWindow
     {
         public string Editor = "edit";
         public string Text = "";
         public bool Busy;
         public bool NeedsInput;
         public bool Attachment;
+        public string[] Files = [];
+        public bool LoseUpload;
+        public bool HideWindow;
         public bool SwitchWhileTyping;
         public int Clicks;
         public int Writes;
@@ -24,6 +28,7 @@ public class DesktopChatTests
 
         public IReadOnlyList<DesktopControl> Read()
         {
+            if (HideWindow) return [];
             var nodes = new List<DesktopControl>
             {
                 new("doc", "document", "ChatGPT"),
@@ -56,6 +61,8 @@ public class DesktopChatTests
                 nodes.Add(new("clarification", "composer", "Or write your own response"));
                 nodes.Add(new("answer", "button", "Send"));
             }
+            if (Clicks == 0 && (!LoseUpload || Writes == 0))
+                foreach (var file in Files) nodes.Add(new(file, "button", $"Remove {Path.GetFileName(file)}"));
             if (Attachment) nodes.Add(new("remove", "button", "Remove attachment"));
             nodes.Add(new(Editor, "composer", "Ask ChatGPT"));
             if (Text.Length > 0) nodes.Add(project);
@@ -65,11 +72,12 @@ public class DesktopChatTests
         }
 
         public string Draft(string editorId) => Text;
-        public void SetDraft(string editorId, string text)
+        public Task SetDraftAsync(string editorId, string text, CancellationToken token)
         {
             Writes++;
             Text = text;
             if (SwitchWhileTyping) Editor = "another-editor";
+            return Task.CompletedTask;
         }
         public void Invoke(string buttonId)
         {
@@ -168,5 +176,131 @@ public class DesktopChatTests
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Equal(["Part", "Complete"], replies);
         Assert.Equal(1, window.Clicks);
+    }
+
+    private sealed class UploadWindow : Window, IDesktopImageUpload
+    {
+        public byte[][] Contents = [];
+
+        public Task AttachAsync(string editorId, IReadOnlyList<string> files, CancellationToken token)
+        {
+            Files = files.ToArray();
+            Contents = Files.Select(File.ReadAllBytes).ToArray();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImagesAreVerifiedBeforeSendAndRemovedAfterUse(bool loseUpload)
+    {
+        var window = new UploadWindow { LoseUpload = loseUpload };
+        var backend = new DesktopChatBackend(window);
+        await using (backend)
+        {
+            var session = await Connect(backend);
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            backend.SendFinished += (ok, _, _) => { if (!ok) done.TrySetResult(false); };
+            backend.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+            backend.RequestSend(new(session.Id, Question, [[1, 2], [3]]));
+            Assert.Equal(!loseUpload, await done.Task.WaitAsync(Timeout));
+            Assert.Equal(loseUpload ? 0 : 1, window.Clicks);
+            Assert.Equal(new byte[] { 1, 2 }, window.Contents[0]);
+            Assert.Equal(new byte[] { 3 }, window.Contents[1]);
+        }
+        Assert.All(window.Files, path => Assert.False(File.Exists(path)));
+    }
+
+    private sealed class Tools : ICodexAppTools
+    {
+        public int Sends;
+        public int Polls;
+        public bool LostReceipt;
+        public JsonElement Sent;
+
+        public Task<JsonElement> CallAsync(string name, object arguments, CancellationToken token)
+        {
+            var args = JsonSerializer.SerializeToElement(arguments);
+            object result;
+            switch (name)
+            {
+                case "list_projects":
+                    result = new { projects = new[] { new { projectId = "p", projectKind = "chatgpt", label = "Games" } } };
+                    break;
+                case "list_threads":
+                    var kind = args.Str("source");
+                    result = new { threads = new[] { new { id = kind, kind, hostId = "local", projectId = "p", title = "Shared name" } } };
+                    break;
+                case "read_thread":
+                    var fresh = Sends > 0 && ++Polls > 1;
+                    result = new
+                    {
+                        thread = new { id = "chatgpt", kind = "chatgpt", status = new { type = "idle" } },
+                        turns = new[]
+                        {
+                            new { id = fresh ? "new" : "old", status = "completed", items = new object[]
+                            {
+                                new { type = "userMessage", content = new[] { new { type = "text", text = Question } } },
+                                new { type = "commandExecution", text = "hidden" },
+                                new { type = "agentMessage", text = fresh ? "New reply" : "Old reply" }
+                            } }
+                        }
+                    };
+                    break;
+                case "send_message_to_thread":
+                    Sends++;
+                    Sent = args;
+                    if (LostReceipt) throw new IOException();
+                    result = new { threadId = "chatgpt" };
+                    break;
+                default: throw new InvalidOperationException(name);
+            }
+            return Task.FromResult(JsonSerializer.SerializeToElement(result));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("lost receipt")]
+    [InlineData("wrong image target")]
+    public async Task UsesThreadIdAndNeverReplaysAnAmbiguousSend(string scenario)
+    {
+        var tools = new Tools { LostReceipt = scenario == "lost receipt" };
+        var window = new UploadWindow { HideWindow = true };
+        await using var backend = new DesktopChatBackend(window, tools);
+        var session = await Connect(backend);
+        var list = new TaskCompletionSource<IReadOnlyList<RecentChat>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.RecentChatsLoaded += (_, items, _) => list.TrySetResult(items);
+        backend.RequestRecentChats(session.Id);
+        var chats = await list.Task.WaitAsync(Timeout);
+        Assert.Equal(2, chats.Count);
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        backend.OpenRecentChat(session.Id, chats.Single(c => c.Project == "ChatGPT · Games"));
+        var selected = await opened.Task.WaitAsync(Timeout);
+        Assert.Equal([Question, "Old reply"], selected.History!.Select(m => m.Text));
+        window.HideWindow = false;
+        var replies = new List<string>();
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SendFinished += (ok, _, _) => { if (!ok) done.TrySetResult(false); };
+        backend.ResponseChanged += (_, text) => replies.Add(text);
+        backend.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        bool image = scenario == "wrong image target";
+        backend.RequestSend(new(selected.Id, Question, image ? [[1]] : []));
+        Assert.Equal(scenario == "text", await done.Task.WaitAsync(Timeout));
+        Assert.Equal(image ? 0 : 1, tools.Sends);
+        Assert.Empty(window.Files);
+        Assert.Equal(0, window.Writes);
+        Assert.Equal(0, window.Clicks);
+        if (scenario == "text")
+        {
+            Assert.Equal(["New reply"], replies);
+            Assert.Equal("chatgpt", tools.Sent.Str("threadId"));
+            Assert.Equal(Question, tools.Sent.Str("prompt"));
+            Assert.False(tools.Sent.TryGetProperty("hostId", out _));
+        }
     }
 }

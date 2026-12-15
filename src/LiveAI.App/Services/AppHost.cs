@@ -57,7 +57,7 @@ public sealed class AppHost : IAsyncDisposable
 
     private IChatBackend CreateBackend(string providerId) => providerId switch
     {
-        DesktopChatBackend.Id => new DesktopChatBackend(Platform.CreateDesktopChat()),
+        DesktopChatBackend.Id => DesktopChatBackend.Create(Platform.CreateDesktopChat()),
         _ => new ChatBrowser(CreateBrowserOptions() with { DefaultProviderId = providerId })
             { UsesLocalVoice = _ => UsesLocalVoice }
     };

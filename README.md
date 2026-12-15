@@ -53,27 +53,44 @@ as administrator too (LiveAI warns when this happens).
    **Codex** for a local workspace, then open the chat you want to use.
 2. In LiveAI, open **Settings → Chat and browser → Connect to Codex Desktop**.
    Set **Chat provider** to **Codex Desktop** to reconnect at the next launch.
-3. Check the mode and chat shown in the overlay before sending. Type a message or use
-   local dictation with a model installed in **Recording**. Both talk shortcuts send text
-   only. Local audio.cpp playback is available when configured.
-4. Open **Recent chats** to see the chats and project actions visible in the desktop
-   sidebar. Expand a project there first. To start a conversation inside a project,
-   choose its new chat action in that menu. The main **New chat** button uses the
-   desktop app's general new chat action. If you navigate in the desktop app yourself,
-   click the refresh icon beside the overlay's chat title to attach to it again.
+3. Open **Recent chats** to choose a conversation. Check the project and chat title
+   before sending. For a new conversation, expand the project in the desktop sidebar
+   and choose its new chat action. Refresh the overlay after navigating manually.
+4. Type a prompt or use local dictation. To include screenshots, open the target
+   conversation in the desktop window and leave the composer empty. Select a capture
+   source, then use the camera button or **Right Shift** to add screenshots before
+   sending a prompt. **Right Alt** includes a screenshot with dictation by default.
+   Typed desktop prompts capture nothing automatically.
 
-LiveAI uses Windows accessibility controls in the open desktop window. It does not
-start a CLI, copy account credentials or store a separate memory database. The selected
-chat uses the desktop app's project context, model, permissions and existing memory
-settings. A local Codex chat can perform actions with its configured permissions.
-Review any approval requests in the desktop app.
+**Background text and history.** When launched inside a Codex Desktop session that
+provides its bundled `codex-app-tools` MCP server, runtime and connection, LiveAI
+lists recent ChatGPT and local Codex threads by project. It requests up to 50 per
+source and loads up to 10 turns when opening a thread. An **MCP** label means text
+goes directly to the selected thread ID. The desktop window can stay on another
+conversation. History can lag behind the desktop view. Stop ends LiveAI's wait
+for an MCP response and the desktop app may continue generating.
 
-Keep the window open, the sidebar visible for navigation and the composer empty.
-LiveAI checks the target again before sending. If the window changes, check the
-desktop draft and reconnect. Only the text exposed by the desktop app is available.
-This integration was tested with English desktop controls and Chinese chat titles.
-Desktop UI updates and other display languages can affect detection. Screenshots,
-automatic opening prompts and website speech controls are available in browser mode.
+**Windows controls.** An ordinary Windows launch generally lacks the inherited
+connection. LiveAI then uses the open chat and visible sidebar through Windows
+accessibility. This also handles new chats and image messages, since the bundled
+send tool only accepts text. For an MCP image send, LiveAI checks the open chat
+against the selected thread and its latest messages. If they disagree, wait for
+history to sync, open the intended chat, then refresh. Keep the app running.
+Neither path launches the Codex CLI or stores account credentials.
+
+LiveAI temporarily puts WebP file paths and then prompt text on the Windows
+clipboard and invokes **Edit → Paste** inside the target window. It checks the
+attachments before sending and removes the temporary files after submission
+or failure. It attempts to restore the previous clipboard unless you copied
+something else. Clipboard managers may see temporary data. Unsupported formats
+or a busy clipboard can prevent a send. Check for an unsent draft after errors.
+LiveAI avoids activating the window during these actions, though Windows and
+app updates can affect focus and accessibility. English controls and Chinese
+chat titles were tested.
+
+The desktop app manages project context, memory, model and permissions. Review
+any approval requests there. Automatic opening prompts and website speech
+controls are available in browser mode.
 
 ## Building
 
@@ -184,8 +201,9 @@ assets/pets                 Bundled pets, copied next to the executable
 
 **Chat backends.** The overlay sends a `ChatRequest` to the active `IChatBackend`.
 History, model selection and web composer features are optional interfaces.
-`DesktopChatBackend` serializes operations on `IDesktopChatWindow`. The Windows
-implementation uses UI Automation and Microsoft Active Accessibility.
+`DesktopChatBackend` serializes calls to the optional `ICodexAppTools` MCP client
+and `IDesktopChatWindow`. The Windows implementation uses UI Automation,
+Microsoft Active Accessibility and temporary clipboard transfers.
 
 **Threads.** `ChatBrowser` runs every page operation on one worker loop and reports back through
 events; the view models post them to the UI thread. Hotkeys are polled on their own thread.

@@ -238,9 +238,9 @@
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="Codex Desktop" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Open ChatGPT or Codex in the Windows desktop app, then connect to the current chat. Expand projects in its sidebar to choose their chats from Recent chats.'}" />
+                           Text="{l:Tr 'Choose a chat in Recent chats. MCP uses the connected Codex session for background text. Otherwise LiveAI uses the open desktop chat.'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Use typed text or local dictation. Desktop chats keep their own model and permissions. Screenshots and automatic opening prompts are off.'}" />
+                           Text="{l:Tr 'For images, open the selected chat and clear its draft. Add screenshots with the camera button. LiveAI temporarily uses the Windows clipboard for desktop paste.'}" />
                 <Button Command="{Binding OpenSiteCommand}" CommandParameter="codex-desktop" Content="{l:Tr 'Connect to Codex Desktop'}" />
               </StackPanel>
             </Border>

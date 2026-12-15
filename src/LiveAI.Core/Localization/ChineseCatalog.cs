@@ -6,6 +6,12 @@ public static class ChineseCatalog
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
         // Desktop chat
+        ["Attaching screenshots…"] = "正在添加截图…",
+        ["Select a chat in Recent chats."] = "请在“最近的对话”中选择聊天。",
+        ["Check the image attachments in Codex Desktop. Nothing was sent."] = "请检查 Codex 桌面版中的图片附件。消息尚未发送。",
+        ["Open the selected chat in Codex Desktop and reconnect to send images."] = "请在 Codex 桌面版中打开所选对话并重新连接，再发送图片。",
+        ["Codex app tools disconnected. Check the conversation before retrying."] = "Codex 应用工具连接已断开。重试前请检查对话。",
+        ["Stopped waiting. The desktop reply may continue."] = "已停止等待。桌面应用可能仍在生成回复。",
         ["Respond to the pending question in Codex Desktop."] = "请在 Codex 桌面版中回答待处理的问题。",
         ["Chat provider"] = "对话服务",
         ["At launch, open a new browser chat or connect to the active desktop chat."] = "启动时，在浏览器中新建对话或连接桌面应用中的当前对话。",
@@ -13,10 +19,10 @@ public static class ChineseCatalog
         ["Connect to Codex Desktop"] = "连接 Codex 桌面版",
         ["Connect to the current desktop chat"] = "连接桌面应用中的当前对话",
         ["Start a new chat"] = "开始新对话",
-        ["Open ChatGPT or Codex in the Windows desktop app, then connect to the current chat. Expand projects in its sidebar to choose their chats from Recent chats."] =
-            "在 Windows 桌面应用中打开 ChatGPT 或 Codex，然后连接当前对话。在应用侧边栏中展开项目，即可从“最近的对话”中选择项目对话。",
-        ["Use typed text or local dictation. Desktop chats keep their own model and permissions. Screenshots and automatic opening prompts are off."] =
-            "可键入文字或使用本地语音识别。沿用桌面应用的模型和权限，不发送截图或开场提示词。",
+        ["Choose a chat in Recent chats. MCP uses the connected Codex session for background text. Otherwise LiveAI uses the open desktop chat."] =
+            "在“最近的对话”中选择聊天。MCP 通过已连接的 Codex 会话在后台发送文字。未连接时，LiveAI 使用桌面应用中打开的对话。",
+        ["For images, open the selected chat and clear its draft. Add screenshots with the camera button. LiveAI temporarily uses the Windows clipboard for desktop paste."] =
+            "发送图片前，请在桌面应用中打开所选对话并清空草稿。点击相机按钮添加截图。LiveAI 会临时使用 Windows 剪贴板进行粘贴。",
         ["Type or use local dictation. Use Recent chats to choose a desktop project or chat."] =
             "可键入文字或使用本地语音识别。在“最近的对话”中选择桌面项目或对话。",
         ["Open a chat in Codex Desktop and reconnect."] = "请在 Codex 桌面版中打开对话并重新连接。",

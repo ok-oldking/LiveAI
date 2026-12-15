@@ -4,12 +4,13 @@ using LiveAI.Core.Diagnostics;
 namespace LiveAI.Core.Chat;
 
 /// <summary>Attaches to the open desktop chat. No app launch, profile, prompt injection or CLI.</summary>
-public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend, IChatHistory
+public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend, IChatHistory
 {
     public const string Id = "codex-desktop";
     private const string Unavailable = "Open a chat in Codex Desktop and reconnect.";
     private const string Changed = "The desktop chat changed. Reconnect before sending.";
     private const string NeedsInput = "Respond to the pending question in Codex Desktop.";
+    private const string ImageError = "Check the image attachments in Codex Desktop. Nothing was sent.";
     private const string Busy = "Finish the current desktop reply first.";
     private const string Draft = "Clear the desktop draft and attachments before sending.";
     private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(new() { SingleReader = true });
@@ -30,7 +31,7 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 
     public string DisplayName(string providerId) => "Codex Desktop";
-    public Capability Capabilities(string providerId) => Capability.None;
+    public Capability Capabilities(string providerId) => window is IDesktopImageUpload ? Capability.ImageUpload : Capability.None;
 
     public void Start()
     {
@@ -83,7 +84,19 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
         RequestStopReply();
         _queue.Writer.TryWrite(async () =>
         {
-            var previous = sessionId == null ? null : Current(sessionId);
+            if (sessionId != null && sessionId != _sessionId) throw new ChatError(Changed);
+            if (chat != null && _chats.TryGetValue(chat.Target, out var selected))
+            {
+                ToolHistory history;
+                try { history = await ReadToolAsync(selected, _shutdown.Token); }
+                catch (Exception) when (!_shutdown.IsCancellationRequested) { throw new ChatError(ToolError); }
+                SessionChanged?.Invoke(null);
+                Connect(null, selected, history.Messages);
+                return;
+            }
+            DesktopChatPage? previous = null;
+            if (sessionId != null)
+                previous = _selected != null || _target == null ? Read() ?? throw new ChatError(Unavailable) : Current(sessionId);
             if (previous != null)
             {
                 var id = chat == null ? previous.NewChat :
@@ -94,37 +107,66 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
             }
             _sessionId = null;
             _target = null;
+            _selected = null;
             SessionChanged?.Invoke(null);
             ConnectionChanged?.Invoke(false);
             StatusChanged?.Invoke("Connecting to Codex Desktop…");
+            var hosted = sessionId == null && await RefreshToolsAsync();
             for (int attempt = 0; attempt < 20; attempt++)
             {
                 if (previous != null || attempt > 0) await Task.Delay(220, _shutdown.Token);
-                var page = Read();
+                var page = hosted ? TryRead() : Read();
+                if (page == null && hosted)
+                {
+                    Connect(null, null, []);
+                    return;
+                }
                 if (page == null) continue;
                 if (previous != null && chat?.IsCurrent != true && page.Editor == previous.Editor) continue;
                 if (chat is { StartsChat: false } && page.Title != chat.Title) continue;
                 if (chat is { StartsChat: true, Project.Length: > 0 } && page.Title != chat.Project) continue;
-                _target = page;
-                _sessionId = Guid.NewGuid().ToString("N");
-                ConnectionChanged?.Invoke(true);
-                StatusChanged?.Invoke(page.Label);
-                SessionChanged?.Invoke(new ChatSession(_sessionId, Id, page.Messages, page.Label));
+                var match = hosted ? await MatchActiveAsync(page) : null;
+                Connect(page, match, page.Messages);
                 return;
             }
             throw new ChatError(Unavailable);
         });
     }
 
-    public void RequestRecentChats(string sessionId) => _queue.Writer.TryWrite(() =>
+    private DesktopChatPage? TryRead()
+    {
+        try { return Read(); }
+        catch (Exception) { return null; }
+    }
+
+    private void Connect(DesktopChatPage? page, ToolChat? chat, IReadOnlyList<ChatMessage> history)
+    {
+        _target = page;
+        _selected = chat;
+        _sessionId = Guid.NewGuid().ToString("N");
+        var label = chat?.Label ?? page?.Label ?? ChooseChat;
+        ConnectionChanged?.Invoke(true);
+        StatusChanged?.Invoke(label);
+        SessionChanged?.Invoke(new ChatSession(_sessionId, Id, history, label));
+    }
+
+    public void RequestRecentChats(string sessionId) => _queue.Writer.TryWrite(async () =>
     {
         try
         {
-            var chats = Current(sessionId).Chats;
+            if (_sessionId != sessionId) throw new ChatError(Changed);
+            List<RecentChat> chats;
+            if (await RefreshToolsAsync())
+            {
+                chats = _chats.Values.Select(c => new RecentChat(c.Title, c.Key, [], c.Key == _selected?.Key,
+                    c.Project.Length == 0 ? c.Mode : $"{c.Mode} · {c.Project}")).ToList();
+                if (TryRead() is { } page) chats.AddRange(page.Chats.Where(c => c.StartsChat));
+            }
+            else if (_selected != null || _target == null) throw new ChatError(ToolError);
+            else chats = Current(sessionId).Chats;
             RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "Expand the desktop sidebar and try again." : "");
         }
         catch (Exception error) { RecentChatsLoaded?.Invoke(sessionId, [], ErrorText(error)); }
-        return Task.CompletedTask;
     });
 
     public void RequestSend(ChatRequest request)
@@ -169,27 +211,74 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
 
     private async Task SendAsync(ChatRequest request, CancellationToken token)
     {
+        using var images = new DesktopImageFiles();
         bool submitted = false;
         string? userId = null;
         DesktopChatPage? before = null;
         try
         {
             token.ThrowIfCancellationRequested();
+            if (_sessionId != request.SessionId) throw new ChatError(Changed);
+            if (_selected != null)
+            {
+                if (request.Pictures.Count == 0)
+                {
+                    await SendToolAsync(_selected, request, token);
+                    return;
+                }
+                var history = await ReadToolAsync(_selected, token, 1);
+                if (!history.Idle) throw new ChatError(Busy);
+                if (Read() is not { } visible || !MatchesHistory(visible, _selected, history) ||
+                    IdentifyVisible(visible)?.Key != _selected.Key)
+                    throw new ChatError(OpenForImages);
+                _target = visible;
+            }
+            if (_target == null) throw new ChatError(ChooseChat);
             before = Current(request.SessionId);
-            if (request.Pictures.Count != 0) throw new ChatError("This chat site does not accept screenshots");
+            if (request.Pictures.Count != 0 && window is not IDesktopImageUpload) throw new ChatError("This chat site does not accept screenshots");
             if (before.NeedsInput) throw new ChatError(NeedsInput);
             if (before.Stop != null) throw new ChatError(Busy);
             if (before.HasAttachments || !string.IsNullOrWhiteSpace(window.Draft(before.Editor)))
                 throw new ChatError(Draft);
 
+            if (request.Pictures.Count > 0)
+            {
+                ResponseChanged?.Invoke("Attaching screenshots…", "");
+                try
+                {
+                    await images.WriteAsync(request.Pictures, token);
+                    await ((IDesktopImageUpload)window).AttachAsync(before.Editor, images.Files, token);
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    Log.Warning($"Desktop upload failed ({error.GetType().Name}, {error.HResult})");
+                    throw new ChatError(ImageError);
+                }
+                for (int attempt = 0; ; attempt++)
+                {
+                    await Task.Delay(250, token);
+                    var ready = Current(request.SessionId);
+                    if (ready.NeedsInput || ready.Stop != null || ready.LastUserId != before.LastUserId) throw new ChatError(Changed);
+                    if (ready.HasExactly(images.Files) && !ready.Uploading) break;
+                    if (attempt >= 119) throw new ChatError(ImageError);
+                }
+                if (!string.IsNullOrWhiteSpace(window.Draft(before.Editor))) throw new ChatError(Draft);
+            }
             token.ThrowIfCancellationRequested();
-            window.SetDraft(before.Editor, request.Text);
+            try { await window.SetDraftAsync(before.Editor, request.Text, token); }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Log.Warning($"Desktop paste failed ({error.GetType().Name}, {error.HResult})");
+                throw new ChatError("Check the draft in Codex Desktop. LiveAI could not send it.");
+            }
             for (int i = 0; i < 15; i++)
             {
                 await Task.Delay(120, token);
                 var page = Current(request.SessionId);
                 if (page.NeedsInput) throw new ChatError(NeedsInput);
-                if (page.Stop != null || page.HasAttachments || page.LastUserId != before.LastUserId) throw new ChatError(Changed);
+                if (page.Stop != null || page.LastUserId != before.LastUserId) throw new ChatError(Changed);
+                if (!page.HasExactly(images.Files)) throw new ChatError(ImageError);
+                if (page.Uploading) continue;
                 if (Normalize(window.Draft(page.Editor)) != Normalize(request.Text)) throw new ChatError(Draft);
                 if (page.Send == null) continue;
                 token.ThrowIfCancellationRequested();
@@ -218,6 +307,7 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
                     if ((userId != null && _target?.Editor != page.Editor) || !MatchesRequest(page, request))
                         throw new ChatError(Changed);
                     userId = page.LastUserId;
+                    images.Dispose();
                 }
                 _target = page;
                 if (page.NeedsInput)
@@ -232,7 +322,7 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
                     ResponseChanged?.Invoke("", last);
                 }
                 if (page.Stop != null || !page.ReplyComplete) continue;
-                StatusChanged?.Invoke(page.Label);
+                StatusChanged?.Invoke(_selected?.Label ?? page.Label);
                 ResponseFinished?.Invoke(true, "");
                 return;
             }
@@ -263,6 +353,7 @@ public sealed class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend
         _shutdown.Cancel();
         _queue.Writer.TryComplete();
         if (_worker != null) await _worker;
+        if (_tools != null) await _tools.DisposeAsync();
         _shutdown.Dispose();
     }
 }

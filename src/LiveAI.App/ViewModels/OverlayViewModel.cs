@@ -353,7 +353,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         SetStatus("");
-        ModelLabel = session.Label ?? _host.Chat.DisplayName(session.ProviderId);
+        ModelLabel = session.Label is { } title ? T(title) : _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -622,7 +622,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
         _includeScreenshot = includeScreenshot;
-        if (includeScreenshot && !IsDesktopChat) SelectWholeScreenIfNone();
+        if (includeScreenshot) SelectWholeScreenIfNone();
         _dictationHeld = true;
         _clickDictation = false;
         _pressedAt = DateTime.UtcNow - initialHeld;
@@ -902,7 +902,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         byte[]? screenshot = takenScreenshot;
         if (screenshot is not null) screenshotAttached = true;
         var withAdded = HasAddedScreenshots(tab.Id);
-        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : true;
+        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : !IsDesktopChat;
         if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload)
             && (!fromDictation || _includeScreenshot))
         {

@@ -7,9 +7,14 @@ public interface IDesktopChatWindow
 {
     IReadOnlyList<DesktopControl> Read();
     string Draft(string editorId);
-    void SetDraft(string editorId, string text);
+    Task SetDraftAsync(string editorId, string text, CancellationToken token);
     void Invoke(string buttonId);
     void Show();
+}
+
+public interface IDesktopImageUpload
+{
+    Task AttachAsync(string editorId, IReadOnlyList<string> files, CancellationToken token);
 }
 
 internal sealed class DesktopChatPage
@@ -21,7 +26,13 @@ internal sealed class DesktopChatPage
     public string? Send { get; init; }
     public string? Stop { get; init; }
     public bool NeedsInput { get; init; }
-    public bool HasAttachments { get; init; }
+    public required string[] Attachments { get; init; }
+    public bool HasAttachments => Attachments.Length > 0;
+    public bool Uploading { get; init; }
+
+    public bool HasExactly(IReadOnlyList<string> files) =>
+        Attachments.Length == files.Count && files.All(path =>
+            Attachments.Any(name => name.EndsWith(Path.GetFileName(path), StringComparison.Ordinal)));
     public List<RecentChat> Chats { get; } = [];
     public List<ChatMessage> Messages { get; } = [];
     public string? LastUserId { get; private set; }
@@ -57,9 +68,10 @@ internal sealed class DesktopChatPage
             NewChat = sidebar.FirstOrDefault(n => n.Role == "button" && n.Name is "New chat" or "新聊天" or "新建聊天")?.Id,
             Send = actions.FirstOrDefault(n => n.Name is "Send" or "Send message" or "Send prompt" or "发送" or "发送消息")?.Id,
             Stop = actions.FirstOrDefault(n => n.Name is "Stop" or "Stop generating" or "Stop response" or "停止" or "停止生成" or "停止回复")?.Id,
-            HasAttachments = nodes.Skip(main).Any(n => n.Role == "button" &&
-                (n.Name.StartsWith("Remove attachment") || n.Name.StartsWith("Remove file") ||
-                 n.Name.StartsWith("移除附件") || n.Name.StartsWith("移除文件")))
+            Attachments = nodes.Skip(main).Where(n => n.Role == "button" &&
+                (n.Name.StartsWith("Remove ") || n.Name.StartsWith("移除") || n.Name.StartsWith("删除附件")))
+                .Select(n => n.Name).ToArray(),
+            Uploading = nodes.Skip(main).Any(n => n.Role == "progressbar")
         };
         page.ReadSidebar(sidebar);
         page.ReadMessages(body);

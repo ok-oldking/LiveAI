@@ -346,10 +346,10 @@
               </StackPanel>
             </Panel>
             <Button Grid.Column="2" Classes="icon" Width="34" Height="34" CornerRadius="17"
-                    IsVisible="{Binding !IsDesktopChat}" Command="{Binding AddScreenshotCommand}" ToolTip.Tip="{l:Tr 'Add a screenshot of the selected source'}">
+                    Command="{Binding AddScreenshotCommand}" ToolTip.Tip="{l:Tr 'Add a screenshot of the selected source'}">
               <PathIcon Data="{StaticResource IconCamera}" />
             </Button>
-            <ComboBox x:Name="SourcePicker" IsVisible="{Binding !IsDesktopChat}" Grid.Column="3" Classes="chip" Margin="2,0,6,0" MaxWidth="170" MinWidth="0"
+            <ComboBox x:Name="SourcePicker" Grid.Column="3" Classes="chip" Margin="2,0,6,0" MaxWidth="170" MinWidth="0"
                       ItemsSource="{Binding CaptureSources}" SelectedItem="{Binding SelectedCaptureSource}"
                       ToolTip.Tip="{l:Tr 'What to take screenshots of'}" VerticalAlignment="Center">
               <ComboBox.SelectionBoxItemTemplate>
