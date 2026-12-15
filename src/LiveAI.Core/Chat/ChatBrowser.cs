@@ -24,7 +24,7 @@ public sealed record BrowserOptions(
 /// Python BrowserMonitor did. Requests are queued from any thread; results come back as
 /// events raised on the worker, which the UI marshals to its own thread.
 /// </summary>
-public sealed partial class ChatBrowser : IAsyncDisposable
+public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPicker, IWebChatFeatures
 {
     private const double ReplyTimeoutSeconds = 600;
 
@@ -90,6 +90,13 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     }
 
     public IReadOnlyDictionary<string, IChatProvider> Providers => _providers;
+    public string DisplayName(string providerId) => _providers[providerId].DisplayName;
+    public Capability Capabilities(string providerId) => _providers.GetValueOrDefault(providerId)?.Capabilities ?? Capability.None;
+
+    public void RequestSend(ChatRequest request) =>
+        RequestSend(request.SessionId, request.Text, request.UseStagedAttachments ? null : request.Pictures.LastOrDefault(),
+            request.UseStagedAttachments);
+
     public bool IsConnected => _context is not null;
     public bool IsHeadless => _headlessActive;
 
@@ -136,7 +143,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     }
 
     /// <summary>Open a visible window, e.g. so the user can sign in.</summary>
-    public void ShowBrowser()
+    public void Show()
     {
         Enqueue(async () =>
         {
@@ -145,7 +152,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         });
     }
 
-    public void OpenSite(string providerId) => Enqueue(async () =>
+    public void OpenChat(string providerId) => Enqueue(async () =>
     {
         if (_context is null || !_providers.TryGetValue(providerId, out var provider)) return;
         await OpenNewChatAsync(provider);

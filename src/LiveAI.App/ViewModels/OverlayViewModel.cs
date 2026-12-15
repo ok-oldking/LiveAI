@@ -15,7 +15,7 @@ public enum DictationPhase { Idle, Starting, Listening, Finishing, Cancelling }
 
 /// <summary>
 /// The overlay's state and the voice → screenshot → send → reply flow, ported from the
-/// Python controller. Browser and voice events arrive on worker threads and are posted here.
+/// Python controller. Chat and voice events arrive on worker threads and are posted here.
 /// </summary>
 public sealed partial class OverlayViewModel : ObservableObject
 {
@@ -64,7 +64,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
         RefreshPrompts();
-        WireBrowser(host.Browser);
+        WireChat(host.Chat);
         WireVoice();
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
         host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
@@ -81,6 +81,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
     }
 
+    private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
     private AppSettings Settings => _host.Settings;
 
     // ------------------------------------------------------------------
@@ -178,7 +179,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         RefreshCaptureSources();
         _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
         _host.Platform.Hotkeys.Start();
-        _host.Browser.Start();
+        _host.Chat.Start();
         _elevationTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
@@ -229,30 +230,43 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnDictationChanged(DictationPhase value) => UpdatePet();
 
     // ------------------------------------------------------------------
-    // Browser events
+    // Chat events
 
-    private void WireBrowser(ChatBrowser browser)
+    private void WireChat(IChatBackend chat)
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
-        browser.StatusChanged += message => Post(() =>
+        chat.StatusChanged += message => Post(() =>
         {
             BrowserStatus = T(message);
             if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
         });
-        browser.ConnectionChanged += connected => Post(() => IsConnected = connected);
-        browser.SessionChanged += session => Post(() => OnSessionChangedInBrowser(session));
-        browser.RecentChatsLoaded += (id, chats, error) => Post(() =>
+        chat.ConnectionChanged += connected => Post(() => IsConnected = connected);
+        chat.SessionChanged += session => Post(() => OnChatSessionChanged(session));
+        if (chat is IChatHistory history) history.RecentChatsLoaded += (id, chats, error) => Post(() =>
         {
             if (id == Session?.Id) RecentChatsLoaded?.Invoke(chats, error);
         });
-        browser.OpeningFailed += message => Post(() => ShowError(message));
-        browser.SendFinished += (success, _, message) => Post(() => OnSendFinished(success, message));
-        browser.ResponseChanged += (activity, text) => Post(() =>
+        chat.OpeningFailed += message => Post(() => ShowError(message));
+        chat.SendFinished += (success, _, message) => Post(() => OnSendFinished(success, message));
+        chat.ResponseChanged += (activity, text) => Post(() =>
         {
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
         });
-        browser.ResponseHtmlChanged += (html, links) => Post(() =>
+        chat.ResponseFinished += (success, message) => Post(() => OnResponseFinished(success, message));
+        if (chat is IWebChatFeatures web) WireWebFeatures(web);
+        if (chat is not IModelPicker picker) return;
+        picker.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
+        picker.ModelSelected += (success, message) => Post(() =>
+        {
+            if (!success) ShowError(message);
+        });
+    }
+
+    private void WireWebFeatures(IWebChatFeatures web)
+    {
+        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        web.ResponseHtmlChanged += (html, links) => Post(() =>
         {
             ReplyHtml = html;
             if (!links.SequenceEqual(Links))
@@ -261,34 +275,28 @@ public sealed partial class OverlayViewModel : ObservableObject
                 foreach (var link in links) Links.Add(link);
             }
         });
-        browser.ResponseFinished += (success, message) => Post(() => OnResponseFinished(success, message));
-        browser.LocalVoiceUpdated += (text, final) => _host.Voice.Update(text, final);
-        browser.LocalVoiceAnnouncement += message => _host.Voice.Announce(T(message));
-        browser.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
-        browser.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
-        browser.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
-        browser.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
-        browser.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
-        _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
-        _host.Dictation.Finished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
-        browser.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
-        browser.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
-        browser.ModelSelected += (success, message) => Post(() =>
-        {
-            if (!success) ShowError(message);
-        });
+        web.LocalVoiceUpdated += (text, final) => _host.Voice.Update(text, final);
+        web.LocalVoiceAnnouncement += message => _host.Voice.Announce(T(message));
+        web.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
+        web.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
+        web.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
+        web.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
+        web.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
+        web.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
     }
 
     private void WireVoice()
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
+        _host.Dictation.Finished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
         _host.Voice.Started += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
         // Only Started turns reading on: a late progress update must not revive a finished reading.
         _host.Voice.Progress += (_, fraction) => Post(() => { if (IsReading) ReadingProgress = fraction; });
         _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
     }
 
-    private void OnSessionChangedInBrowser(ChatSession? session)
+    private void OnChatSessionChanged(ChatSession? session)
     {
         Session = session;
         if (session is null)
@@ -302,7 +310,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         SetStatus("");
-        ModelLabel = _host.Browser.Providers[session.ProviderId].DisplayName;
+        ModelLabel = _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -328,14 +336,14 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public void RefreshRecentChats()
     {
-        if (Session is { } session) _host.Browser.RequestRecentChats(session.Id);
+        if (Session is { } session) (_host.Chat as IChatHistory)?.RequestRecentChats(session.Id);
     }
 
     public void OpenRecentChat(RecentChat chat)
     {
         if (Session is not { } session || IsDictating) return;
-        _host.Browser.Reconfigure(_host.CreateBrowserOptions());
-        _host.Browser.OpenRecentChat(session.Id, chat);
+        _host.RefreshChatSettings();
+        (_host.Chat as IChatHistory)?.OpenRecentChat(session.Id, chat);
     }
 
     private void OnModelStateChanged(string tabId, ModelPickerState state)
@@ -343,7 +351,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (Session is not { } session || tabId != session.Id) return;
         ModelState = state;
         var selected = state.Selected;
-        ModelLabel = selected is null ? _host.Browser.Providers[session.ProviderId].DisplayName
+        ModelLabel = selected is null ? _host.Chat.DisplayName(session.ProviderId)
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
     }
@@ -352,12 +360,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         if (Session is not { } tab) return;
         _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
-        _host.Browser.RequestSelectModel(tab.Id, modelId, thinkingId);
+        (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
     public void RefreshModelOptions()
     {
-        if (Session is { } tab) _host.Browser.RequestModelOptions(tab.Id);
+        if (Session is { } tab) (_host.Chat as IModelPicker)?.RequestModelOptions(tab.Id);
     }
 
     private void ClearConversation()
@@ -396,7 +404,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var prompts = Settings.Prompts[Instance.Language];
         if (_refreshingPrompts || value is null || value.Value == prompts.SelectedId) return;
         _host.Store.Update(_ => prompts.SelectedId = value.Value);
-        _host.Browser.Reconfigure(_host.CreateBrowserOptions());
+        _host.RefreshChatSettings();
     }
 
     [RelayCommand]
@@ -467,9 +475,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private CaptureSource? ScreenshotSource =>
         SelectedCaptureSource is { Key: not NoScreenshotKey } source ? source : null;
 
-    private bool SelectedSiteAccepts(Capability capability) =>
-        Session is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider)
-        && provider.Capabilities.HasFlag(capability);
+    private bool SelectedChatAccepts(Capability capability) =>
+        Session is { } tab && _host.Chat.Capabilities(tab.ProviderId).HasFlag(capability);
 
     /// <summary>
     /// Capture without LiveAI's own windows in the picture. They are hidden from capture only
@@ -581,7 +588,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         var local = _host.UsesLocalRecording;
-        if (!local && !SelectedSiteAccepts(Capability.Dictation))
+        if (!local && (Web is null || !SelectedChatAccepts(Capability.Dictation)))
         {
             _dictationHeld = false;
             ShowError("This chat site has no voice input");
@@ -600,7 +607,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         byte[]? screenshot = null;
         // Screenshots added with the shortcut are sent instead of a new one.
         if (includeScreenshot && !HasAddedScreenshots(tab.Id) && ScreenshotSource is { } source
-            && SelectedSiteAccepts(Capability.ImageUpload))
+            && SelectedChatAccepts(Capability.ImageUpload))
         {
             try { screenshot = await CaptureAsync(source); }
             catch (Exception error)
@@ -630,19 +637,19 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         _dictationScreenshotAttached = screenshot is not null;
         if (screenshot is not null) ForgetAddedScreenshots(clearInBrowser: false);
-        _startCancel = _host.Browser.RequestStartDictation(tab.Id, screenshot);
+        _startCancel = Web!.RequestStartDictation(tab.Id, screenshot);
     }
 
     private void FinishListening(string tabId)
     {
         if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: false);
-        else _host.Browser.RequestFinishDictation(tabId);
+        else Web?.RequestFinishDictation(tabId);
     }
 
     private void CancelListening(string tabId)
     {
         if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true);
-        else _host.Browser.RequestCancelDictation(tabId);
+        else Web?.RequestCancelDictation(tabId);
     }
 
     private void FinishDictation()
@@ -756,7 +763,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         RevealRequested?.Invoke();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
-        if (!SelectedSiteAccepts(Capability.ImageUpload)) { ShowError("This chat site does not accept screenshots"); return; }
+        if (!SelectedChatAccepts(Capability.ImageUpload)) { ShowError("This chat site does not accept screenshots"); return; }
         var source = ScreenshotSource ?? CaptureSources.Skip(1).FirstOrDefault();
         if (source is null) { ShowError("Select a screenshot source first"); return; }
         byte[] screenshot;
@@ -775,7 +782,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _addedScreenshotTimer.Stop();
         _addedScreenshotTimer.Start();
         Log.Info($"Adding screenshot source={source.Key} tab={tab.Id} count={AttachedCount}");
-        _host.Browser.RequestAddScreenshot(tab.Id, screenshot);
+        Web?.RequestAddScreenshot(tab.Id, screenshot);
         // The pictures show above the message box, so no status line is needed.
         SetStatus("");
         AutoHideRequested?.Invoke(4_000);
@@ -809,7 +816,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_addedScreenshotTabId is not { } tabId || index < 0 || index >= _addedPictures.Count) return;
         if (_addedPictures.Count == 1) { ClearAttachments(); return; }
         // Added screenshots are the last attachments in the page, in the order they were added.
-        _host.Browser.RequestRemoveAttachment(tabId, _addedPictures.Count - 1 - index);
+        Web?.RequestRemoveAttachment(tabId, _addedPictures.Count - 1 - index);
         _addedPictures.RemoveAt(index);
         AttachedCount = _addedPictures.Count;
         PendingPictures = _addedPictures.Select(DataUrl).ToList();
@@ -817,7 +824,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ForgetAddedScreenshots(bool clearInBrowser)
     {
-        if (clearInBrowser && _addedScreenshotTabId is { } tabId) _host.Browser.RequestClearAttachments(tabId);
+        if (clearInBrowser && _addedScreenshotTabId is { } tabId) Web?.RequestClearAttachments(tabId);
         _addedScreenshotTabId = null;
         AttachedCount = 0;
         _addedPictures.Clear();
@@ -848,7 +855,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (screenshot is not null) screenshotAttached = true;
         var withAdded = HasAddedScreenshots(tab.Id);
         var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : true;
-        if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedSiteAccepts(Capability.ImageUpload)
+        if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload)
             && (!fromDictation || _includeScreenshot))
         {
             SetStatus(T("Capturing screenshot…"));
@@ -882,7 +889,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Voice.Reset();
         var preserve = screenshot is null;
         ForgetAddedScreenshots(clearInBrowser: false);
-        _host.Browser.RequestSend(tab.Id, text, screenshot, preserve);
+        _host.Chat.RequestSend(new ChatRequest(tab.Id, text, pictures, preserve));
     }
 
     private void OnSendFinished(bool success, string message)
@@ -921,7 +928,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void Stop()
     {
         Log.Info("Stop requested for the current reply");
-        _host.Browser.RequestStopReply();
+        _host.Chat.RequestStopReply();
         StopPlayback(announce: true);
         IsReplyPending = false;
         ReplyActivity = "";
@@ -933,7 +940,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Voice.Stop();
         if (wasReading)
         {
-            _host.Browser.RequestStopReading();
+            Web?.RequestStopReading();
             IsReading = false;
         }
         if (announce) SetStatus(T("Reply stopped"));

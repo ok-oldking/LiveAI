@@ -379,8 +379,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand] private void ShowBrowser() => _host.Browser.ShowBrowser();
-    [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Browser.RequestReconnect(); }
+    [RelayCommand] private void ShowBrowser() => _host.Chat.Show();
+    [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
     [RelayCommand] private void OpenSite(string providerId) => _host.OpenChat(providerId);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);

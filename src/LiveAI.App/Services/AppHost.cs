@@ -18,7 +18,7 @@ public sealed class AppHost : IAsyncDisposable
         Platform = platform;
         Store = store;
         Localizer.Instance.SetLanguage(Settings.Language);
-        Browser = new ChatBrowser(CreateBrowserOptions()) { UsesLocalVoice = _ => UsesLocalVoice };
+        Chat = CreateBackend();
         SpeechServer = new AudioCppSpeechServer { ServerStarted = platform.Desktop.EndWithApp };
         SpeechServer.Configure(CreateAudioSettings());
         Voice = new LocalVoice(SpeechServer, platform.Audio);
@@ -50,7 +50,16 @@ public sealed class AppHost : IAsyncDisposable
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
     public AppSettings Settings => Store.Settings;
-    public ChatBrowser Browser { get; }
+    public IChatBackend Chat { get; }
+
+    private IChatBackend CreateBackend() =>
+        new ChatBrowser(CreateBrowserOptions()) { UsesLocalVoice = _ => UsesLocalVoice };
+
+    public void RefreshChatSettings()
+    {
+        if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions());
+    }
+
     public AudioCppSpeechServer SpeechServer { get; }
     public LocalVoice Voice { get; }
 
@@ -60,7 +69,7 @@ public sealed class AppHost : IAsyncDisposable
     public bool LocalVoiceReady =>
         AudioCppInstallation.FindServer(Settings.AudiocppInstallation) is not null && File.Exists(Settings.AudiocppModelPath);
 
-    public BrowserOptions CreateBrowserOptions()
+    private BrowserOptions CreateBrowserOptions()
     {
         var browsers = Platform.Desktop.FindBrowsers();
         var prompt = Settings.Prompts[Localizer.Instance.Language].Selected;
@@ -75,8 +84,8 @@ public sealed class AppHost : IAsyncDisposable
     public void OpenChat(string providerId)
     {
         // Use the latest edits even if the Settings window's apply timer has not fired.
-        Browser.Reconfigure(CreateBrowserOptions());
-        Browser.OpenSite(providerId);
+        RefreshChatSettings();
+        Chat.OpenChat(providerId);
     }
 
     public AudioCppSettings CreateAudioSettings() => new(Settings.AudiocppInstallation, Settings.AudiocppModelPath,
@@ -86,7 +95,7 @@ public sealed class AppHost : IAsyncDisposable
     public void ApplySettings()
     {
         Localizer.Instance.SetLanguage(Settings.Language);
-        Browser.Reconfigure(CreateBrowserOptions());
+        RefreshChatSettings();
         SpeechServer.Configure(CreateAudioSettings());
         Platform.Hotkeys.SetBindings(HotkeyBindings());
         if (UsesLocalVoice) Voice.Preload();
@@ -107,6 +116,6 @@ public sealed class AppHost : IAsyncDisposable
         _speechRecognizer.Dispose();
         SpeechServer.Dispose();
         Store.SaveNow();
-        await Browser.DisposeAsync();
+        await Chat.DisposeAsync();
     }
 }
