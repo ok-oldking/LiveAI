@@ -149,15 +149,14 @@
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,4,0"
                      ToolTip.Tip="{Binding BrowserStatus}" />
-            <!-- The open chat; its menu lists projects and recent chats. -->
-            <Button x:Name="ChatsButton" Classes="chip" ToolTip.Tip="{l:Tr 'Projects and recent chats'}">
+            <Button Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding !IsDictating}"
+                    ToolTip.Tip="{l:Tr 'Start a new chat with the selected prompt'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
-                <PathIcon Data="{StaticResource IconChat}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Text="{Binding ChatTitle}" MaxWidth="220" TextTrimming="CharacterEllipsis" />
-                <PathIcon Data="{StaticResource IconChevronDown}" Width="10" Height="10" />
+                <PathIcon Data="{StaticResource IconPlus}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock Text="{l:Tr 'New chat'}" />
               </StackPanel>
             </Button>
-            <Button x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}" IsVisible="{Binding SelectedTab, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <Button x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}" IsVisible="{Binding Session, Converter={x:Static ObjectConverters.IsNotNull}}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <PathIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
                 <TextBlock Text="{Binding ModelLabel, TargetNullValue=''}" MaxWidth="180" TextTrimming="CharacterEllipsis" />

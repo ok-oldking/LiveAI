@@ -21,6 +21,17 @@ ChatGPT or Gemini once, and you are set. Settings from the Python app
 sign-ins, are imported automatically on first start (close Live GPT first so its browser profile
 is not in use).
 
+LiveAI starts a fresh chat on the configured site at launch. After sign-in, it sends the
+selected opening prompt as a separate message without a screenshot. Your questions stay
+in that conversation until you click **New chat**, open a site, or reconnect the browser.
+The opening exchange stays in the browser and is never read aloud by LiveAI.
+
+Under **Settings → Prompts**, choose **Default**, **Spoiler-free hints**, or **Screen translator**.
+Use **Add prompt** to copy the current prompt, then edit the name and text. Changes save
+automatically and take effect in the next chat. Only **Default** is read-only. English and
+Simplified Chinese each have their own list and selection in `config.json` under `prompts`.
+Switch the app language in **Settings → General** to edit the other list.
+
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
 
@@ -32,6 +43,18 @@ Requires the .NET 10 SDK and Chrome or Edge.
 dotnet build LiveAI.slnx
 dotnet test tests/LiveAI.Tests
 dotnet run --project src/LiveAI.App
+```
+
+### Testing a live chat
+
+Close LiveAI first so its signed-in browser profile is available. The opt-in test starts
+a new conversation, sends a random test label, and checks that an immediate follow-up
+returns the same label. It sends two text messages and leaves the chat in the site's history.
+
+```powershell
+$env:LIVEAI_LIVE_CHAT = 'chatgpt'  # or 'gemini'
+try { dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~LiveChatCheck }
+finally { Remove-Item Env:LIVEAI_LIVE_CHAT }
 ```
 
 ### Working on the UI

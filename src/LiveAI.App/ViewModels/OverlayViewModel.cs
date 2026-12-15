@@ -27,8 +27,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private readonly AppHost _host;
     private readonly DispatcherTimer _addedScreenshotTimer;
     private readonly DispatcherTimer _elevationTimer;
-    private readonly HashSet<string> _modelAppliedForTabs = [];
-    private bool _updatingTabs;
 
     // Dictation
     private string? _dictationTabId;
@@ -47,8 +45,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Screenshots the user added with the add-screenshot shortcut.
     private string? _addedScreenshotTabId;
     private readonly List<byte[]> _addedPictures = [];
-    // Pictures of prompts sent from here, by prompt text, for when the page cannot give them back.
-    private readonly Dictionary<string, IReadOnlyList<string>> _sentPictures = new();
 
     // Elevation warning
     private nint _elevatedWindow;
@@ -88,13 +84,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Bindable state
 
-    public ObservableCollection<ChatTab> Tabs { get; } = [];
     public ObservableCollection<CaptureSource> CaptureSources { get; } = [];
     public ObservableCollection<ReplyLink> Links { get; } = [];
     /// <summary>Earlier messages of the open conversation, above the latest prompt and reply.</summary>
     public ObservableCollection<ChatMessage> History { get; } = [];
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ChatTitle))] private ChatTab? _selectedTab;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private ChatSession? _session;
     [ObservableProperty] private CaptureSource? _selectedCaptureSource;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private string _composerText = "";
     [ObservableProperty] private string _status = "";
@@ -118,7 +113,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
-    [ObservableProperty] private Destinations _destinations = Destinations.Empty;
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
     [ObservableProperty] private string _petState = "idle";
@@ -153,8 +147,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
     /// <summary>The latest prompt shows as a bubble above its reply, like the earlier ones.</summary>
     public bool ShowPromptBubble => Prompt.Length > 0;
-    /// <summary>The chat the overlay talks to, as the site titles it.</summary>
-    public string ChatTitle => SelectedTab?.Title is { Length: > 0 } title ? title : T("No chat open");
     public bool HasReplyText => ReplyText.Length > 0;
     public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
 
@@ -243,7 +235,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
         });
         browser.ConnectionChanged += connected => Post(() => IsConnected = connected);
-        browser.TabsChanged += tabs => Post(() => UpdateTabs(tabs));
+        browser.SessionChanged += session => Post(() => OnSessionChangedInBrowser(session));
+        browser.OpeningFailed += message => Post(() => ShowError(message));
         browser.SendFinished += (success, _, message) => Post(() => OnSendFinished(success, message));
         browser.ResponseChanged += (activity, text) => Post(() =>
         {
@@ -270,16 +263,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
         _host.Dictation.Finished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
         browser.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
-        browser.HistoryLoaded += (_, _, messages) => Post(() => OnHistoryLoaded(messages));
-        browser.DestinationsChanged += (tabId, destinations) => Post(() =>
-        {
-            if (tabId == SelectedTab?.Id) Destinations = destinations;
-        });
-        browser.DestinationOpened += (success, message) => Post(() =>
-        {
-            if (!success) ShowError(message);
-            else if (SelectedTab is { } tab) _host.Browser.RequestModelOptions(tab.Id);
-        });
         browser.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
         browser.ModelSelected += (success, message) => Post(() =>
         {
@@ -296,100 +279,45 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
     }
 
-    private void UpdateTabs(IReadOnlyList<ChatTab> tabs)
+    private void OnSessionChangedInBrowser(ChatSession? session)
     {
-        _updatingTabs = true;
-        try
+        Session = session;
+        if (session is null)
         {
-            var selectedId = SelectedTab?.Id;
-            Tabs.Clear();
-            foreach (var tab in tabs) Tabs.Add(tab);
-            SelectedTab = Tabs.FirstOrDefault(t => t.Id == selectedId)
-                ?? Tabs.FirstOrDefault(t => Settings.ChatWindow.Length > 0 && t.Url.StartsWith(Settings.ChatWindow, StringComparison.Ordinal))
-                ?? Tabs.FirstOrDefault(t => t.ProviderId == Settings.DefaultProvider)
-                ?? Tabs.FirstOrDefault();
+            StopPlayback(announce: false);
+            ForgetAddedScreenshots(clearInBrowser: false);
+            ClearConversation();
+            ModelState = ModelPickerState.Empty;
+            ModelLabel = "";
+            SetStatus(T("Starting a new chat…"));
+            return;
         }
-        finally { _updatingTabs = false; }
-        RememberOpenChat();
-        if (SelectedTab?.Id != _lastSelectedTabId) OnTabSelected(SelectedTab);
-    }
-
-    private string? _lastSelectedTabId;
-
-    /// <summary>Remember the open chat, however it was opened, so the next start reopens it.</summary>
-    private void RememberOpenChat()
-    {
-        if (SelectedTab is not { } tab || !ChatProviders.IsSupported(tab.Url) || tab.Url == Settings.ChatDestination) return;
-        _host.Store.Update(s => { s.ChatDestination = tab.Url; s.ChatDestinationTitle = tab.Title; });
-    }
-
-    partial void OnSelectedTabChanged(ChatTab? value)
-    {
-        if (!_updatingTabs) OnTabSelected(value);
-    }
-
-    private void OnTabSelected(ChatTab? tab)
-    {
-        _lastSelectedTabId = tab?.Id;
-        _host.Browser.SelectTab(tab?.Id);
-        ModelState = ModelPickerState.Empty;
-        ModelLabel = "";
-        Destinations = Destinations.Empty;
-        if (tab is null) return;
-        _host.Store.Update(s => s.ChatWindow = tab.Url);
-        _host.Browser.RequestModelOptions(tab.Id);
-        _host.Browser.RequestDestinations(tab.Id);
+        SetStatus("");
+        ModelLabel = _host.Browser.Providers[session.ProviderId].DisplayName;
     }
 
     private void OnModelStateChanged(string tabId, ModelPickerState state)
     {
-        if (tabId != SelectedTab?.Id) return;
+        if (Session is not { } session || tabId != session.Id) return;
         ModelState = state;
         var selected = state.Selected;
-        ModelLabel = selected is null ? ""
+        ModelLabel = selected is null ? _host.Browser.Providers[session.ProviderId].DisplayName
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
-        // Re-apply the model the user picked last time for this site, once per tab.
-        if (SelectedTab is { } tab && _modelAppliedForTabs.Add(tab.Id)
-            && Settings.ChatModels.TryGetValue(tab.ProviderId, out var saved) && saved.ModelId.Length > 0
-            && state.Models.Any(m => m.Id == saved.ModelId)
-            && (saved.ModelId != state.SelectedModelId || (saved.ThinkingId.Length > 0 && saved.ThinkingId != state.SelectedThinkingId)))
-        {
-            Log.Info($"Restoring model {saved.ModelId}/{saved.ThinkingId} for {tab.ProviderId}");
-            _host.Browser.RequestSelectModel(tab.Id, saved.ModelId, saved.ThinkingId);
-        }
     }
 
     public void SelectModel(string modelId, string thinkingId)
     {
-        if (SelectedTab is not { } tab) return;
+        if (Session is not { } tab) return;
         _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
         _host.Browser.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
     public void RefreshModelOptions()
     {
-        if (SelectedTab is { } tab) _host.Browser.RequestModelOptions(tab.Id);
+        if (Session is { } tab) _host.Browser.RequestModelOptions(tab.Id);
     }
 
-    public void RefreshDestinations()
-    {
-        if (SelectedTab is { } tab) _host.Browser.RequestDestinations(tab.Id);
-    }
-
-    public void OpenDestination(Destination destination)
-    {
-        if (SelectedTab is not { } tab) return;
-        _host.Store.Update(s => { s.ChatDestination = destination.Url; s.ChatDestinationTitle = destination.Title; });
-        SetStatus(T("Opening {0}…", destination.Title));
-        ClearConversation();
-        _host.Browser.RequestOpenDestination(tab.Id, destination.Url);
-    }
-
-    /// <summary>
-    /// Empty the conversation at once when another chat is opened, so the old one does not
-    /// stay on screen while the new one loads. Its messages arrive through the history load.
-    /// </summary>
     private void ClearConversation()
     {
         History.Clear();
@@ -405,50 +333,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         HistoryChanged?.Invoke();
     }
 
-    /// <summary>Open the site's start page, which begins a new chat.</summary>
     [RelayCommand]
-    private void NewChat()
-    {
-        if (SelectedTab is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider))
-            OpenDestination(new Destination(T("New chat"), provider.HomeUrl));
-    }
-
-    public void OpenSite(string providerId) => _host.Browser.OpenSite(providerId);
-
-    [RelayCommand]
-    private void ShowBrowser() => _host.Browser.ShowBrowser();
-
-    /// <summary>
-    /// Show the conversation the chat page opened: the last prompt and reply in their usual
-    /// place, everything before them above it. A reply being written here is left alone.
-    /// </summary>
-    private void OnHistoryLoaded(IReadOnlyList<ChatMessage> messages)
-    {
-        if (IsReplyPending) return;
-        var reply = messages.Count > 0 && !messages[^1].IsUser ? messages[^1] : null;
-        var promptIndex = reply is null ? messages.Count : messages.Count - 1;
-        var prompt = promptIndex > 0 && messages[promptIndex - 1].IsUser ? messages[promptIndex - 1] : null;
-        var earlier = prompt is null ? promptIndex : promptIndex - 1;
-
-        History.Clear();
-        foreach (var message in messages.Take(earlier)) History.Add(WithPictures(message));
-        Prompt = prompt?.Text ?? "";
-        PromptPictures = prompt is null ? [] : WithPictures(prompt).Pictures ?? [];
-        ReplyText = reply?.Text ?? "";
-        ReplyHtml = reply?.Html ?? "";
-        ReplyActivity = "";
-        Links.Clear();
-        OnPropertyChanged(nameof(HasConversation));
-        OnPropertyChanged(nameof(ShowPromptBubble));
-        HistoryChanged?.Invoke();
-        if (!IsBusy && !IsDictating && !StatusIsError) SetStatus("");
-    }
-
-    /// <summary>A prompt the page shows with pictures it could not hand over gets the ones sent from here.</summary>
-    private ChatMessage WithPictures(ChatMessage message) =>
-        message is { IsUser: true, Images: > 0, Pictures: null or { Count: 0 } } && _sentPictures.TryGetValue(message.Text.Trim(), out var sent)
-            ? message with { Pictures = sent }
-            : message;
+    private void NewChat() => _host.OpenChat(Session?.ProviderId ?? Settings.DefaultProvider);
 
     /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
     public event Action? HistoryChanged;
@@ -456,7 +342,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Keep the finished exchange visible above the next one.</summary>
     private void ArchiveCurrentExchange()
     {
-        if (Prompt.Length > 0) History.Add(new ChatMessage("user", Prompt, Images: PromptPictures.Count, Pictures: PromptPictures));
+        if (Prompt.Length > 0) History.Add(new ChatMessage("user", Prompt, Pictures: PromptPictures));
         if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
@@ -516,7 +402,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         SelectedCaptureSource is { Key: not NoScreenshotKey } source ? source : null;
 
     private bool SelectedSiteAccepts(Capability capability) =>
-        SelectedTab is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider)
+        Session is { } tab && _host.Browser.Providers.TryGetValue(tab.ProviderId, out var provider)
         && provider.Capabilities.HasFlag(capability);
 
     /// <summary>
@@ -622,10 +508,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
         RevealRequested?.Invoke();
-        if (SelectedTab is not { } tab)
+        if (Session is not { } tab)
         {
             _dictationHeld = false;
-            ShowError("Select a chat window first");
+            ShowError("Wait for the chat to be ready");
             return;
         }
         var local = _host.UsesLocalRecording;
@@ -752,7 +638,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnDictationFinished(bool success, string text, string message)
     {
-        var wasCancelled = Dictation == DictationPhase.Cancelling;
+        var wasCancelled = Dictation == DictationPhase.Cancelling || _dictationTabId != Session?.Id;
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
         var screenshotAttached = _dictationScreenshotAttached;
@@ -803,7 +689,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private async Task AddScreenshotAsync()
     {
         RevealRequested?.Invoke();
-        if (SelectedTab is not { } tab) { ShowError("Select a chat window first"); return; }
+        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (!SelectedSiteAccepts(Capability.ImageUpload)) { ShowError("This chat site does not accept screenshots"); return; }
         var source = ScreenshotSource ?? CaptureSources.Skip(1).FirstOrDefault();
         if (source is null) { ShowError("Select a screenshot source first"); return; }
@@ -815,6 +701,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError(T("Could not capture screenshot: {0}", error.Message));
             return;
         }
+        if (Session != tab) return;
         if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; _addedPictures.Clear(); }
         AttachedCount++;
         _addedPictures.Add(screenshot);
@@ -882,13 +769,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         RestoreFocusRequested?.Invoke();
     }
 
-    private bool CanSend() => ComposerText.Trim().Length > 0;
+    private bool CanSend() => Session is not null && !string.IsNullOrWhiteSpace(ComposerText);
 
     private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
         byte[]? attachedPicture = null)
     {
         text = text.Trim();
-        if (SelectedTab is not { } tab) { ShowError("Select a chat window first"); return; }
+        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0) return;
 
         byte[]? screenshot = takenScreenshot;
@@ -908,17 +795,13 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
 
+        if (Session != tab) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
         else if (screenshotAttached && attachedPicture is not null) pictures.Add(attachedPicture);
         var shown = pictures.Select(DataUrl).ToList();
-        if (shown.Count > 0)
-        {
-            if (_sentPictures.Count >= 20) _sentPictures.Clear();
-            _sentPictures[text] = shown;
-        }
 
         ArchiveCurrentExchange();
         Prompt = text;
@@ -1009,17 +892,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         RefreshCaptureSources();
         IsConnected = true;
         BrowserStatus = "Demo";
-        _updatingTabs = true;
-        Tabs.Add(new ChatTab("demo-1", "Boss strategy · ChatGPT", "https://chatgpt.com/c/demo", "chatgpt"));
-        Tabs.Add(new ChatTab("demo-2", "Gemini", "https://gemini.google.com/app", "gemini"));
-        SelectedTab = Tabs[0];
-        _updatingTabs = false;
+        Session = new ChatSession("demo-1", "chatgpt");
         ModelLabel = "GPT-5 · Thinking";
-        Destinations = new Destinations(
-            [new Destination("Game guides", "https://chatgpt.com/g/demo/project",
-                [new Destination("Boss phase two", "https://chatgpt.com/g/demo/c/1")])],
-            [new Destination("Boss strategy", "https://chatgpt.com/c/demo"),
-             new Destination("Build planner", "https://chatgpt.com/c/demo-2")]);
         Prompt = "How do I beat this boss? It keeps one-shotting me in the second phase.";
         ReplyHtml = "<p>In phase two the boss telegraphs its <strong>one-shot slam</strong> by raising both arms for about a second.</p>"
             + "<ol><li><strong>Dodge late</strong>: roll <em>toward</em> the boss just as the arms come down.</li>"

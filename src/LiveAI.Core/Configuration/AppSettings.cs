@@ -27,9 +27,11 @@ public sealed class AppSettings
     public string CaptureSource { get; set; } = "";
     public bool CaptureCursor { get; set; } = true;
 
-    public string ChatWindow { get; set; } = "";
-    public string ChatDestination { get; set; } = "";
-    public string ChatDestinationTitle { get; set; } = "";
+    public Dictionary<string, ChatPrompts> Prompts { get; set; } = new()
+    {
+        ["en"] = ChatPrompts.Create("en"),
+        ["zh"] = ChatPrompts.Create("zh"),
+    };
     public Dictionary<string, ModelChoice> ChatModels { get; set; } = new();
     public string DefaultProvider { get; set; } = "chatgpt";
 
@@ -98,6 +100,13 @@ public sealed class AppSettings
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();
+        Prompts ??= new();
+        foreach (var (language, defaults) in d.Prompts)
+        {
+            if (!Prompts.TryGetValue(language, out var prompts) || prompts is null)
+                Prompts[language] = defaults;
+            else prompts.Normalize(language);
+        }
         Unknown = null;
     }
 }

@@ -6,7 +6,7 @@ using Microsoft.Playwright;
 namespace LiveAI.Core.Chat;
 
 /// <summary>
-/// Drives gemini.google.com: prompts, screenshots, skills (shown as projects) and chats.
+/// Drives gemini.google.com: prompts, screenshots, dictation and replies.
 /// Read aloud is not automated, so replies use local voice when it is set up.
 /// </summary>
 public sealed partial class GeminiProvider : IChatProvider
@@ -17,8 +17,6 @@ public sealed partial class GeminiProvider : IChatProvider
     public Capability Capabilities => Capability.Headless | Capability.ImageUpload | Capability.Dictation;
 
     private static readonly HashSet<string> AuthHosts = ["accounts.google.com", "myaccount.google.com"];
-    private const int RecentChatLimit = 5;
-    private const string SkillUrlPrefix = "https://gemini.google.com/skill/";
     private const int PromptAcceptTimeoutMs = 10_000;
     private const int DictationResultTimeoutMs = 20_000;
     private const int DictationPollMs = 200;
@@ -27,8 +25,6 @@ public sealed partial class GeminiProvider : IChatProvider
         "rich-textarea div.ql-editor[contenteditable=\"true\"][role=\"textbox\"], div.ql-editor[contenteditable=\"true\"][role=\"textbox\"]";
     private const string ComposerSelector =
         "rich-textarea div.ql-editor[contenteditable=\"true\"][role=\"textbox\"]:visible, div.ql-editor[contenteditable=\"true\"][role=\"textbox\"]:visible";
-    private const string InlineChipSelector = "span.inline-chip, [data-at-mention-chip=\"true\"]";
-    private const string AtMentionsPanelSelector = "#at-mentions-v2-panel, .at-mentions-v2-panel[role=\"menu\"]";
     private const string ModePickerButtonSelector = "button[data-test-id=\"bard-mode-menu-button\"]:visible";
     private const string ModeMenuSelector =
         "gem-menu[data-test-id=\"gem-mode-menu\"][data-visible=\"true\"], gem-menu[data-test-id=\"gem-mode-menu\"]:not([data-visible=\"false\"])";
@@ -39,17 +35,6 @@ public sealed partial class GeminiProvider : IChatProvider
         new("Medium", "Medium", "Balanced depth"),
         new("High", "High", "Extra thorough"),
     ];
-
-    private const string OpenSidebarSelector =
-        "button[aria-label=\"Open sidebar\"]:visible, button[aria-label=\"Main menu\"]:visible, " +
-        "button[aria-label=\"展开菜单\"]:visible, button[aria-label=\"打开侧边栏\"]:visible, " +
-        "button[aria-label=\"展開選單\"]:visible, button[aria-label=\"開啟側邊欄\"]:visible, " +
-        "button:has(mat-icon[fonticon=\"side_nav_expand\"]):visible, button:has(mat-icon[data-mat-icon-name=\"side_nav_expand\"]):visible";
-    private const string CloseSidebarSelector =
-        "button[aria-label=\"Close sidebar\"]:visible, button[aria-label=\"收起菜单\"]:visible, " +
-        "button[aria-label=\"关闭侧边栏\"]:visible, button[aria-label=\"收合選單\"]:visible, " +
-        "button[aria-label=\"關閉側邊欄\"]:visible, button:has(mat-icon[fonticon=\"side_nav\"]):visible, " +
-        "button:has(mat-icon[data-mat-icon-name=\"side_nav\"]):visible";
 
     private const string AttachmentPreviewSelector = "uploader-file-preview";
     private const string AttachmentRemoveSelector =
@@ -161,15 +146,8 @@ public sealed partial class GeminiProvider : IChatProvider
         if (screenshotWebp is not null) await UploadScreenshotAsync(page, screenshotWebp, preserveAttachments);
         else if (preserveAttachments && await ScreenshotUploadStateAsync(page) != "missing") await WaitForScreenshotUploadAsync(page);
 
-        if (await composer.Locator(InlineChipSelector).CountAsync() > 0)
-        {
-            if (await page.EvaluateAsync<bool>(PageScripts.Get("gemini.prepare_chip_composer_script")) && text.Length > 0)
-                await page.Keyboard.InsertTextAsync(text);
-        }
-        else if (text.Length > 0 || (screenshotWebp is null && !preserveAttachments))
-        {
+        if (text.Length > 0 || (screenshotWebp is null && !preserveAttachments))
             await composer.FillAsync(text);
-        }
 
         await DismissBlockingPopupAsync(page);
         // The send button renders only once the editor has input or an attachment.
@@ -210,202 +188,21 @@ public sealed partial class GeminiProvider : IChatProvider
         return ((await composer.EvaluateAsync<string?>(PageScripts.Get("gemini.read_composer_text_script"))) ?? "").Trim();
     }
 
-    /// <summary>Replace the prompt text, keeping a selected skill's chip.</summary>
-    public async Task SetComposerTextAsync(IPage page, string text)
-    {
-        var composer = page.Locator(ComposerSelector).First;
-        await composer.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-        if (await composer.Locator(InlineChipSelector).CountAsync() > 0
-            && await page.EvaluateAsync<bool>(PageScripts.Get("gemini.prepare_chip_composer_script")))
-        {
-            if (text.Length > 0) await page.Keyboard.InsertTextAsync(text);
-            return;
-        }
-        await composer.FillAsync(text, new() { Timeout = 5_000 });
-    }
+    public Task SetComposerTextAsync(IPage page, string text) =>
+        page.Locator(ComposerSelector).First.FillAsync(text, new() { Timeout = 5_000 });
 
-    public async Task ClearComposerAsync(IPage page)
-    {
-        var composer = page.Locator(ComposerSelector).First;
-        await composer.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-        await composer.FillAsync("");
-    }
+    public Task ClearComposerAsync(IPage page) => SetComposerTextAsync(page, "");
 
     // ------------------------------------------------------------------
-    // Skills ("projects") and recent chats
-
-    public async Task<Destinations> ListDestinationsAsync(IPage page)
-    {
-        var projects = (await ListSkillsAsync(page)).Select(name => new Destination(name, SkillUrl(name))).ToList();
-        return new Destinations(projects, await ListRecentChatsAsync(page));
-    }
-
-    private static string SkillUrl(string name) => SkillUrlPrefix + Uri.EscapeDataString(name);
-
-    private static string? SkillNameFromUrl(string url)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Host != "gemini.google.com") return null;
-        if (!uri.AbsolutePath.StartsWith("/skill/")) return null;
-        var name = Uri.UnescapeDataString(uri.AbsolutePath["/skill/".Length..].Trim('/')).Trim();
-        return name.Length > 0 ? name : null;
-    }
-
-    private async Task<List<string>> ListSkillsAsync(IPage page)
-    {
-        await DismissBlockingPopupAsync(page);
-        if (!await Dom.IsVisibleAsync(page.Locator(ComposerSelector).First)) return [];
-        var trigger = await page.EvaluateAsync<string?>(PageScripts.Get("gemini.prepare_at_trigger_script"));
-        if (string.IsNullOrEmpty(trigger)) return [];
-        try
-        {
-            await page.Keyboard.TypeAsync(trigger, new() { Delay = 20 });
-            await page.Locator(AtMentionsPanelSelector).First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 3_000 });
-            var found = await page.EvaluateAsync<JsonElement>(PageScripts.Get("gemini.read_skills_script"));
-            return found.Items().Where(i => i.ValueKind == JsonValueKind.String)
-                .Select(i => i.GetString()!.Trim()).Where(s => s.Length > 0).ToList();
-        }
-        catch (PlaywrightException error)
-        {
-            Log.Debug($"Could not read Gemini skills from the @ menu: {error.Message}");
-            return [];
-        }
-        finally
-        {
-            try
-            {
-                await page.Keyboard.PressAsync("Escape");
-                await page.WaitForTimeoutAsync(100);
-                for (var i = 0; i < trigger.Length; i++) await page.Keyboard.PressAsync("Backspace");
-            }
-            catch (PlaywrightException) { }
-        }
-    }
-
-    private async Task<List<Destination>> ListRecentChatsAsync(IPage page)
-    {
-        var chats = await ReadRecentChatsAsync(page);
-        if (chats.Count > 0) return chats;
-        var open = page.Locator(OpenSidebarSelector).First;
-        if (!await Dom.IsVisibleAsync(open)) return [];
-        var opened = false;
-        try
-        {
-            await open.ClickAsync(new() { Timeout = 2_000 });
-            opened = true;
-            for (var i = 0; i < 10 && chats.Count == 0; i++)
-            {
-                chats = await ReadRecentChatsAsync(page);
-                if (chats.Count == 0) await page.WaitForTimeoutAsync(150);
-            }
-        }
-        catch (PlaywrightException error) { Log.Debug($"Could not expand the Gemini sidebar: {error.Message}"); }
-        finally
-        {
-            if (opened)
-            {
-                try
-                {
-                    var close = page.Locator(CloseSidebarSelector).First;
-                    if (await Dom.IsVisibleAsync(close)) await close.ClickAsync(new() { Timeout = 2_000 });
-                }
-                catch (PlaywrightException) { }
-            }
-        }
-        return chats;
-    }
-
-    private async Task<List<Destination>> ReadRecentChatsAsync(IPage page)
-    {
-        var found = await page.EvaluateAsync<JsonElement>(PageScripts.Get("gemini.recent_chats_script"), RecentChatLimit);
-        return found.Items()
-            .Select(item => (Title: item.Str("title"), Url: item.Str("url")))
-            .Where(item => MatchesUrl(item.Url))
-            .Select(item => new Destination(item.Title.Length > 0 ? item.Title : item.Url, item.Url))
-            .ToList();
-    }
-
-    public bool IsConversationUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && MatchesUrl(url)
-        && Regex.IsMatch(uri.AbsolutePath, "/app/[0-9a-zA-Z]+", RegexOptions.None);
-
-    /// <summary>Reading Gemini conversations is not supported yet; the view keeps the replies it saw.</summary>
-    public Task<IReadOnlyList<ChatMessage>> ReadHistoryAsync(IPage page) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
-
-    public async Task OpenDestinationAsync(IPage page, string url)
-    {
-        if (!MatchesUrl(url)) throw new ArgumentException($"Not a Gemini address: {url}");
-        var skill = SkillNameFromUrl(url);
-        if (skill is not null) { await OpenSkillAsync(page, skill); return; }
-        await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
-    }
-
-    [GeneratedRegex(@"^(/u/\d+)/")]
-    private static partial Regex AccountPrefix();
-
-    [GeneratedRegex(@"^(?:/u/\d+)?/app$")]
+    [GeneratedRegex(@"^(?:/u/\d+)?/app/?$")]
     private static partial Regex FreshAppPath();
 
-    private string AppHomeUrl(string currentUrl)
-    {
-        if (Uri.TryCreate(currentUrl, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host == "gemini.google.com")
-        {
-            var match = AccountPrefix().Match(uri.AbsolutePath);
-            if (match.Success) return $"https://{uri.Host}{match.Groups[1].Value}/app";
-        }
-        return HomeUrl;
-    }
+    public bool IsNewChatUrl(string url) => MatchesUrl(url) && FreshAppPath().IsMatch(new Uri(url).AbsolutePath);
 
-    private async Task OpenSkillAsync(IPage page, string skillName)
-    {
-        await DismissBlockingPopupAsync(page);
-        var hasTurns = await page.Locator(ResponseSelector).CountAsync() > 0;
-        if (Uri.TryCreate(page.Url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
-            && (!FreshAppPath().IsMatch(uri.AbsolutePath.TrimEnd('/')) || hasTurns))
-        {
-            await page.GotoAsync(AppHomeUrl(page.Url), new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
-        }
-        var composer = page.Locator(ComposerSelector).First;
-        await composer.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 10_000 });
-        var panel = page.Locator(AtMentionsPanelSelector).First;
-        // Right after start the editor may drop the "@" or type it before the menu listens.
-        for (var attempt = 0; ; attempt++)
-        {
-            await composer.FillAsync("");
-            await composer.ClickAsync();
-            await page.Keyboard.TypeAsync("@", new() { Delay = 20 });
-            try
-            {
-                await panel.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 3_000 });
-                break;
-            }
-            catch (PlaywrightTimeoutException) when (attempt < 3)
-            {
-                Log.Info("Gemini skills menu did not open; typing @ again");
-                await page.Keyboard.PressAsync("Escape");
-                await page.WaitForTimeoutAsync(500 * (attempt + 1));
-            }
-        }
-        var mark = PageScripts.Get("gemini.mark_skill_button_script");
-        var matched = await page.EvaluateAsync<bool>(mark, skillName);
-        if (!matched)
-        {
-            await page.Keyboard.TypeAsync(skillName, new() { Delay = 20 });
-            await page.WaitForTimeoutAsync(250);
-            matched = await page.EvaluateAsync<bool>(mark, skillName);
-        }
-        if (!matched)
-        {
-            try { await page.Keyboard.PressAsync("Escape"); await composer.FillAsync(""); } catch (PlaywrightException) { }
-            throw new InvalidOperationException($"Skill not found: {skillName}");
-        }
-        await panel.Locator("button[data-live-gpt-skill-target=\"1\"]").First.ClickAsync(new() { Timeout = 5_000 });
-        await page.WaitForFunctionAsync("""
-            () => {
-                const editor = [...document.querySelectorAll('div.ql-editor[role="textbox"]')].find(e => e.getClientRects().length);
-                return !!editor && Boolean(editor.querySelector('span.inline-chip, [data-at-mention-chip="true"]'));
-            }
-            """, null, new() { Timeout = 5_000, PollingInterval = 100 });
-    }
+    public async Task<bool> IsNewChatReadyAsync(IPage page) =>
+        IsNewChatUrl(page.Url)
+        && await Dom.IsVisibleAsync(page.Locator(ComposerSelector).First)
+        && await page.Locator("user-query, model-response").CountAsync() == 0;
 
     // ------------------------------------------------------------------
     // Model and thinking level
@@ -426,7 +223,9 @@ public sealed partial class GeminiProvider : IChatProvider
     {
         await DismissBlockingPopupAsync(page);
         var button = page.Locator(ModePickerButtonSelector).First;
-        if (!await Dom.IsVisibleAsync(button)) return null;
+        // During startup the editor can become visible before the model picker.
+        try { await button.WaitForAsync(new() { Timeout = 4_000 }); }
+        catch (PlaywrightTimeoutException) { return null; }
         var menu = page.Locator(ModeMenuSelector).First;
         if (await Dom.IsVisibleAsync(menu)) return menu;
         for (var attempt = 0; attempt < 3; attempt++)
@@ -436,6 +235,9 @@ public sealed partial class GeminiProvider : IChatProvider
             try
             {
                 await menu.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 2_000 });
+                // The current mode is rendered first, followed by the other options.
+                try { await menu.Locator("gem-menu-item[data-mode-id]").Nth(1).WaitForAsync(new() { Timeout = 1_000 }); }
+                catch (PlaywrightTimeoutException) { }
                 return menu;
             }
             catch (PlaywrightException) when (attempt < 2)

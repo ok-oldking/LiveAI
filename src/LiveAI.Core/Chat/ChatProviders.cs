@@ -12,12 +12,6 @@ public static class ChatProviders
             ["gemini"] = new GeminiProvider(),
         };
 
-    public static readonly IReadOnlyList<(string Id, string Name, string Home)> Sites =
-    [
-        ("chatgpt", "ChatGPT", "https://chatgpt.com/"),
-        ("gemini", "Gemini", "https://gemini.google.com/app"),
-    ];
-
     public static string? IdForUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;

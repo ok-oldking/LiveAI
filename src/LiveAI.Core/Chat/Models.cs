@@ -33,24 +33,10 @@ public sealed record ModelPickerState(
     public ModelOption? Selected => Models.FirstOrDefault(m => m.Id == SelectedModelId);
 }
 
-/// <summary>A project or chat to open; a project lists its own recent chats.</summary>
-public sealed record Destination(string Title, string Url, IReadOnlyList<Destination>? Chats = null)
-{
-    public IReadOnlyList<Destination> ChatList => Chats ?? [];
-}
-
-/// <summary>
-/// One message of an open conversation, as the chat site shows it. <paramref name="Pictures"/>
-/// holds the images sent with a prompt, as data URLs, where they could be read.
-/// </summary>
-public sealed record ChatMessage(string Role, string Text, string Html = "", int Images = 0, IReadOnlyList<string>? Pictures = null)
+/// <summary>One message in this session, with any screenshots as data URLs.</summary>
+public sealed record ChatMessage(string Role, string Text, string Html = "", IReadOnlyList<string>? Pictures = null)
 {
     public bool IsUser => Role == "user";
-}
-
-public sealed record Destinations(IReadOnlyList<Destination> Projects, IReadOnlyList<Destination> Chats)
-{
-    public static Destinations Empty { get; } = new([], []);
 }
 
 public sealed record ReplyLink(string Label, string Url);
@@ -72,8 +58,5 @@ public sealed record ResponseSnapshot(
     public IReadOnlyList<ReplyLink> LinkList => Links ?? [];
 }
 
-/// <summary>A chat tab the user can send to.</summary>
-public sealed record ChatTab(string Id, string Title, string Url, string ProviderId)
-{
-    public override string ToString() => Title;
-}
+/// <summary>A fresh session identifier prevents queued work reaching a different conversation.</summary>
+public sealed record ChatSession(string Id, string ProviderId);

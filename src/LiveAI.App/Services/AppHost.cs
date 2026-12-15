@@ -65,9 +65,16 @@ public sealed class AppHost : IAsyncDisposable
         var browsers = Platform.Desktop.FindBrowsers();
         var channels = browsers.Count > 0 ? browsers.Select(b => b.Channel).ToList() : ["chrome", "msedge"];
         return new BrowserOptions(Settings.BrowserHeadless, Settings.DefaultProvider, channels,
+            Settings.Prompts[Localizer.Instance.Language].Selected.Text, new Dictionary<string, ModelChoice>(Settings.ChatModels),
             // Only the real settings folder inherits Live GPT's sign-ins, not a --config-dir test folder.
-            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName),
-            StartUrl: Settings.ChatDestination);
+            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName));
+    }
+
+    public void OpenChat(string providerId)
+    {
+        // Use the latest edits even if the Settings window's apply timer has not fired.
+        Browser.Reconfigure(CreateBrowserOptions());
+        Browser.OpenSite(providerId);
     }
 
     public AudioCppSettings CreateAudioSettings() => new(Settings.AudiocppInstallation, Settings.AudiocppModelPath,

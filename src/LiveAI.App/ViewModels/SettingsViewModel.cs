@@ -147,6 +147,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         DefaultSite = Sites.FirstOrDefault(s => s.Value == S.DefaultProvider) ?? Sites[0];
         BrowserHeadless = S.BrowserHeadless;
         LoadBrowsers();
+        LoadPrompts();
         CaptureCursor = S.CaptureCursor;
         UseLocalRecording = S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
@@ -315,7 +316,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _applyTimer.Start();
     }
 
-    partial void OnLanguageChanged(Choice? value) { if (value is not null) Save(s => s.Language = value.Value); if (!_loading && value is not null) Instance.SetLanguage(value.Value); }
+    partial void OnLanguageChanged(Choice? value)
+    {
+        if (_loading || value is null) return;
+        Save(s => s.Language = value.Value);
+        Instance.SetLanguage(value.Value);
+        LoadPrompts();
+    }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
     partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }
@@ -369,7 +376,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand] private void ShowBrowser() => _host.Browser.ShowBrowser();
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Browser.RequestReconnect(); }
-    [RelayCommand] private void OpenSite(string providerId) => _host.Browser.OpenSite(providerId);
+    [RelayCommand] private void OpenSite(string providerId) => _host.OpenChat(providerId);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
 

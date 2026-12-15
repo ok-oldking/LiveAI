@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using LiveAI.Core.Configuration;
 using LiveAI.Core.Diagnostics;
 using Microsoft.Playwright;
 
@@ -13,10 +13,10 @@ public sealed record BrowserOptions(
     string DefaultProviderId,
     /// <summary>Playwright channels to try in order, e.g. "chrome", "msedge".</summary>
     IReadOnlyList<string> Channels,
+    string OpeningPrompt,
+    IReadOnlyDictionary<string, ModelChoice> Models,
     /// <summary>Copy the Python app's signed-in profile when LiveAI's own was never used.</summary>
-    bool ImportLegacyProfile = false,
-    /// <summary>The chat to open first: the one open when LiveAI last ran.</summary>
-    string StartUrl = "");
+    bool ImportLegacyProfile = false);
 
 /// <summary>
 /// Owns the browser connection and runs every page operation on one worker loop, as the
@@ -28,11 +28,10 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     private const double ReplyTimeoutSeconds = 600;
 
     private readonly IReadOnlyDictionary<string, IChatProvider> _providers;
-    private readonly ConditionalWeakTable<IPage, string> _pageIds = new();
     private readonly ConcurrentQueue<Func<Task>> _requests = new();
     private readonly SemaphoreSlim _wake = new(0);
     private readonly CancellationTokenSource _stop = new();
-    private BrowserOptions _options;
+    private volatile BrowserOptions _options;
     private Task? _loop;
 
     private IPlaywright? _playwright;
@@ -42,8 +41,14 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     private bool _forceVisible;
     private bool _reconnectRequested;
     private string _lastStatus = "";
-    private List<ChatTab> _lastTabs = [];
-    private string? _selectedTabId;
+    private IPage? _page;
+    private ChatSession? _session;
+    private IChatProvider? _openingProvider;
+    private bool _awaitingOpeningReply;
+    private long? _openingCompleteSince;
+    private long _nextLoginCheck;
+    private long _readyDeadline;
+    private bool _retriedHome;
     private IPage? _focusPage;
     private ICDPSession? _focusSession;
 
@@ -57,7 +62,8 @@ public sealed partial class ChatBrowser : IAsyncDisposable
 
     public event Action<string>? StatusChanged;
     public event Action<bool>? ConnectionChanged;
-    public event Action<IReadOnlyList<ChatTab>>? TabsChanged;
+    public event Action<ChatSession?>? SessionChanged;
+    public event Action<string>? OpeningFailed;
     public event Action<bool, string, string>? SendFinished;            // success, text, message
     public event Action<string, string>? ResponseChanged;               // status, text
     public event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
@@ -70,11 +76,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     public event Action<bool, string>? DictationStarted;
     public event Action<bool, string, string>? DictationFinished;       // success, text, message
     public event Action<bool, string>? ClearFinished;
-    public event Action<string, Destinations>? DestinationsChanged;
-    public event Action<bool, string>? DestinationOpened;
     public event Action<string, ModelPickerState>? ModelStateChanged;
-    /// <summary>The conversation now open in the chat page: tab id, address, messages.</summary>
-    public event Action<string, string, IReadOnlyList<ChatMessage>>? HistoryLoaded;
     public event Action<bool, string>? ModelSelected;
 
     public ChatBrowser(BrowserOptions options, IReadOnlyDictionary<string, IChatProvider>? providers = null)
@@ -135,31 +137,15 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         Enqueue(async () =>
         {
             if (_headlessActive) { _forceVisible = true; _reconnectRequested = true; return; }
-            var page = FindPage(_selectedTabId) ?? Pages().FirstOrDefault();
-            if (page is not null) await page.BringToFrontAsync();
+            if (_page is { IsClosed: false }) await _page.BringToFrontAsync();
         });
     }
 
-    public void SelectTab(string? tabId)
-    {
-        Enqueue(async () =>
-        {
-            _selectedTabId = tabId;
-            await SyncFocusEmulationAsync();
-        });
-    }
-
-    /// <summary>Switch the one chat page to another site.</summary>
     public void OpenSite(string providerId) => Enqueue(async () =>
     {
         if (_context is null || !_providers.TryGetValue(providerId, out var provider)) return;
-        var page = MainPage() ?? await _context.NewPageAsync();
-        await page.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
-        await RefreshTabsAsync(force: true);
+        await OpenNewChatAsync(provider);
     });
-
-    /// <summary>Read the open conversation again and raise <see cref="HistoryLoaded"/>.</summary>
-    public void RequestHistory() => Enqueue(() => { _historyUrl = null; _historyWatch = null; return Task.CompletedTask; });
 
     private void Enqueue(Func<Task> request)
     {
@@ -173,7 +159,6 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     private async Task RunAsync()
     {
         var token = _stop.Token;
-        var lastTabRefresh = 0L;
         while (!token.IsCancellationRequested)
         {
             try
@@ -183,14 +168,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                     _reconnectRequested = false;
                     Step("connect");
                     await DisconnectAsync();
-                    await ConnectAsync(token);
-                    lastTabRefresh = 0;
-                }
-                if (_context is not null && Environment.TickCount64 - lastTabRefresh > 1_500)
-                {
-                    Step("refresh tabs");
-                    await RefreshTabsAsync();
-                    lastTabRefresh = Environment.TickCount64;
+                    await ConnectAsync();
                 }
                 while (_requests.TryDequeue(out var request) && !token.IsCancellationRequested)
                 {
@@ -201,8 +179,12 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                         Log.Error("Browser request failed", error);
                     }
                 }
-                Step("history");
-                await TrackHistoryAsync();
+                Step("open chat");
+                if (!_reconnectRequested && Environment.TickCount64 >= _nextLoginCheck)
+                {
+                    _nextLoginCheck = Environment.TickCount64 + 1500;
+                    await TrySendOpeningPromptAsync();
+                }
                 Step("send");
                 await ProcessPendingSendAsync();
                 Step("poll reply");
@@ -210,12 +192,13 @@ public sealed partial class ChatBrowser : IAsyncDisposable
                 Step("poll Read aloud");
                 await PollActiveReadingAsync();
             }
-            catch (PlaywrightException error) when (!token.IsCancellationRequested)
+            catch (Exception) when (token.IsCancellationRequested) { break; }
+            catch (PlaywrightException error)
             {
                 Log.Warning($"Browser connection error: {error.Message}");
                 if (_browser is { IsConnected: false }) await DisconnectAsync();
             }
-            catch (Exception error) when (!token.IsCancellationRequested)
+            catch (Exception error)
             {
                 Log.Error("Browser worker error", error);
             }
@@ -229,7 +212,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         await DisconnectAsync();
     }
 
-    private async Task ConnectAsync(CancellationToken token)
+    private async Task ConnectAsync()
     {
         try
         {
@@ -246,11 +229,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         if (_context is null) return;
         _context.Close += (_, _) => { _context = null; _wake.Release(); };
         ConnectionChanged?.Invoke(true);
-        await EnsureChatTabAsync();
-        await RefreshTabsAsync(force: true);
-        if (_headlessActive) await VerifyHeadlessLoginAsync();
-        await SyncFocusEmulationAsync();
-        SetStatus(_headlessActive ? "Connected (hidden browser)" : "Connected");
+        await OpenNewChatAsync(_providers.GetValueOrDefault(_options.DefaultProviderId) ?? _providers[ChatProviders.DefaultId]);
     }
 
     private static string FirstLine(string text) => text.Split('\n')[0].Trim();
@@ -295,39 +274,127 @@ public sealed partial class ChatBrowser : IAsyncDisposable
         throw last ?? new InvalidOperationException("No browser channel is available");
     }
 
-    /// <summary>A hidden browser cannot show a sign-in page; open a window when needed.</summary>
-    private async Task VerifyHeadlessLoginAsync()
+    private async Task OpenNewChatAsync(IChatProvider provider)
     {
-        foreach (var page in Pages())
+        if (_context is null) return;
+        var page = _page is { IsClosed: false } ? _page :
+            _context.Pages.FirstOrDefault(p => !p.IsClosed && (ChatProviders.IsSupported(p.Url)
+                || p.Url is "about:blank" or "chrome://newtab/" or "edge://newtab/")) ?? await _context.NewPageAsync();
+        await BeginChatAsync(page, provider);
+    }
+
+    internal async Task BeginChatAsync(IPage page, IChatProvider provider)
+    {
+        _page = page;
+        _session = null;
+        _awaitingOpeningReply = false;
+        _openingCompleteSince = null;
+        _pendingSend = null;
+        _activeResponse = null;
+        _activeReading = null;
+        _dictationInitialText.Clear();
+        SessionChanged?.Invoke(null);
+        _retriedHome = false;
+        await NavigateHomeAsync(page, provider);
+    }
+
+    private async Task NavigateHomeAsync(IPage page, IChatProvider provider)
+    {
+        _openingProvider = null;
+        SetStatus("Starting a new chat…");
+        try
         {
-            var provider = ProviderFor(page);
-            bool? loggedIn = null;
-            for (var i = 0; i < 20 && loggedIn is null; i++)
-            {
-                loggedIn = await provider.IsLoggedInAsync(page);
-                if (loggedIn is null) await Task.Delay(500);
-            }
-            if (loggedIn == false)
-            {
-                Log.Info($"Not signed in to {provider.DisplayName}; reopening a visible browser window");
-                _forceVisible = true;
-                _reconnectRequested = true;
-                SetStatus($"Sign in to {provider.DisplayName} in the browser window");
-                return;
-            }
+            // Always navigate, even if Chromium restored a supported conversation.
+            await page.GotoAsync(provider.HomeUrl, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
+            await SyncFocusEmulationAsync();
+            _openingProvider = provider;
+            _nextLoginCheck = 0;
+            _readyDeadline = Environment.TickCount64 + 30_000;
+        }
+        catch (Exception error) when (error is PlaywrightException or TimeoutException)
+        {
+            Log.Warning($"Could not open {provider.DisplayName}: {FirstLine(error.Message)}");
+            OpeningFailed?.Invoke("Could not open the chat. Try New chat again.");
         }
     }
 
-    private async Task EnsureChatTabAsync()
+    // Poll on the worker so sign-in can take as long as needed and Show browser still works.
+    // Do not expose a session to hotkeys, dictation or screenshots until the site accepts the prompt.
+    internal async Task TrySendOpeningPromptAsync()
     {
-        if (_context is null || Pages().Count > 0) return;
-        var provider = _providers.GetValueOrDefault(_options.DefaultProviderId) ?? _providers[ChatProviders.DefaultId];
-        // Reopen the chat that was open last time, if it is on a supported site.
-        var url = ChatProviders.IsSupported(_options.StartUrl) ? _options.StartUrl : provider.HomeUrl;
-        var blank = _context.Pages.FirstOrDefault(p => p.Url is "about:blank" or "chrome://newtab/" or "edge://newtab/")
-                    ?? await _context.NewPageAsync();
-        Log.Info(url == provider.HomeUrl ? $"Opening {provider.DisplayName}" : "Reopening the last chat");
-        await blank.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
+        if (_page is not { IsClosed: false } page)
+        {
+            if (_session is not null || _openingProvider is not null)
+            {
+                _session = null;
+                _openingProvider = null;
+                SessionChanged?.Invoke(null);
+                OpeningFailed?.Invoke("The chat tab was closed");
+            }
+            return;
+        }
+        if (_openingProvider is not { } provider) return;
+        var signedIn = await provider.IsLoggedInAsync(page);
+        if (signedIn == false || (signedIn is null && !provider.MatchesUrl(page.Url)))
+        {
+            SetStatus("Sign in to the chat site in the browser window");
+            _readyDeadline = Environment.TickCount64 + 30_000;
+            if (_headlessActive) { _forceVisible = true; _reconnectRequested = true; }
+            return;
+        }
+        // Sign-in can redirect back to a conversation. Never type into it.
+        if (signedIn == true && !provider.IsNewChatUrl(page.Url) && !_retriedHome)
+        {
+            _retriedHome = true;
+            await NavigateHomeAsync(page, provider);
+            return;
+        }
+        if (signedIn != true || !await provider.IsNewChatReadyAsync(page))
+        {
+            if (Environment.TickCount64 < _readyDeadline) return;
+            _openingProvider = null;
+            OpeningFailed?.Invoke("Could not open the chat. Try New chat again.");
+            return;
+        }
+
+        // A timeout after clicking Send is ambiguous. Never submit a second copy automatically.
+        _openingProvider = null;
+        var options = _options;
+        // Read the picker before sending. Opening menus during generation can interrupt
+        // the composer, and saved models may no longer be offered by the site.
+        var models = ModelPickerState.Empty;
+        try
+        {
+            models = await provider.ListModelOptionsAsync(page);
+            if (options.Models.TryGetValue(provider.Id, out var saved) && saved is { ModelId.Length: > 0 }
+                && models.Models.FirstOrDefault(m => m.Id == saved.ModelId) is { } choice)
+            {
+                var thinking = choice.Levels.Any(l => l.Id == saved.ThinkingId) ? saved.ThinkingId : "";
+                if (models.SelectedModelId != saved.ModelId || (thinking.Length > 0 && thinking != models.SelectedThinkingId))
+                    models = await provider.SelectModelAsync(page, saved.ModelId, thinking);
+            }
+        }
+        catch (Exception error) when (error is PlaywrightException or InvalidOperationException or TimeoutException)
+        {
+            Log.Warning($"Could not restore the model: {FirstLine(error.Message)}");
+        }
+        try
+        {
+            SetStatus("Sending the opening prompt…");
+            _stop.Token.ThrowIfCancellationRequested();
+            if (!await provider.IsNewChatReadyAsync(page)) throw new InvalidOperationException("Chat changed during setup");
+            await provider.SendAsync(page, options.OpeningPrompt, null, preserveAttachments: false, _stop.Token);
+            _awaitingOpeningReply = true;
+            _session = new ChatSession(Guid.NewGuid().ToString("N"), provider.Id);
+            SessionChanged?.Invoke(_session);
+            ModelStateChanged?.Invoke(_session.Id, models);
+            SetStatus(_headlessActive ? "Connected (hidden browser)" : "Connected");
+        }
+        catch (Exception error) when (error is PlaywrightException or TimeoutException or InvalidOperationException or UsageLimitException)
+        {
+            Log.Warning($"Could not send the opening prompt: {FirstLine(error.Message)}");
+            OpeningFailed?.Invoke(error is UsageLimitException ? error.Message : "Could not send the opening prompt. Try New chat again.");
+        }
     }
 
     private async Task DisconnectAsync()
@@ -351,9 +418,13 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             ConnectionChanged?.Invoke(false);
             SetStatus("Browser disconnected");
         }
-        if (_lastTabs.Count > 0) { _lastTabs = []; TabsChanged?.Invoke(_lastTabs); }
-        _historyUrl = null;
-        _historyWatch = null;
+        _page = null;
+        _openingProvider = null;
+        if (_session is not null)
+        {
+            _session = null;
+            SessionChanged?.Invoke(null);
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -371,113 +442,18 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     }
 
     // ------------------------------------------------------------------
-    // Tabs
-
-    private List<IPage> Pages()
-    {
-        if (_context is null) return [];
-        try
-        {
-            return _context.Pages.Where(p => !p.IsClosed && ChatProviders.IsSupported(p.Url)).ToList();
-        }
-        catch (PlaywrightException) { return []; }
-    }
-
-    /// <summary>LiveAI talks to one chat page: the first one showing a supported site.</summary>
-    private IPage? MainPage() => Pages().FirstOrDefault();
-
-    private string IdOf(IPage page) => _pageIds.GetValue(page, _ => Guid.NewGuid().ToString("N")[..12]);
-
-    private IPage? FindPage(string? tabId) =>
-        tabId is null ? null : Pages().FirstOrDefault(p => IdOf(p) == tabId);
+    // Each chat gets a new id, even when the same browser page is reused.
+    private IPage? FindPage(string tabId) =>
+        _session is { } session && session.Id == tabId && _page is { IsClosed: false } page
+        && _providers[session.ProviderId].MatchesUrl(page.Url) ? page : null;
 
     private IChatProvider ProviderFor(IPage page) =>
         _providers.GetValueOrDefault(ChatProviders.IdForUrl(page.Url) ?? "") ?? _providers[ChatProviders.DefaultId];
 
-    private async Task RefreshTabsAsync(bool force = false)
-    {
-        var tabs = new List<ChatTab>();
-        foreach (var page in Pages().Take(1))
-        {
-            string title;
-            Step($"refresh tabs: title of {page.Url}");
-            try { title = await page.TitleAsync(); }
-            catch (PlaywrightException) { continue; }
-            var providerId = ChatProviders.IdForUrl(page.Url) ?? ChatProviders.DefaultId;
-            tabs.Add(new ChatTab(IdOf(page), title.Length > 0 ? title : _providers[providerId].DisplayName, page.Url, providerId));
-        }
-        if (force || !tabs.SequenceEqual(_lastTabs))
-        {
-            _lastTabs = tabs;
-            TabsChanged?.Invoke(tabs);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // History of the open conversation
-
-    private string? _historyUrl;
-    private HistoryWatch? _historyWatch;
-
-    private sealed class HistoryWatch(string url, long startedAt)
-    {
-        public string Url { get; } = url;
-        public long StartedAt { get; } = startedAt;
-        public long ReadAt { get; set; }
-        public int Count { get; set; } = -1;
-        public long CountSince { get; set; }
-    }
-
-    /// <summary>
-    /// When the chat page shows another conversation (picked here or in the browser), read its
-    /// messages once they stop changing. Addresses that change during a send are this app's
-    /// own conversation, so they are taken as already shown.
-    /// </summary>
-    private async Task TrackHistoryAsync()
-    {
-        var page = MainPage();
-        if (page is null) return;
-        var url = page.Url;
-        if (_pendingSend is not null || _activeResponse is not null)
-        {
-            _historyUrl = url;
-            _historyWatch = null;
-            return;
-        }
-        if (url == _historyUrl) return;
-        var now = Environment.TickCount64;
-        if (_historyWatch is not { } watch || watch.Url != url) _historyWatch = watch = new HistoryWatch(url, now);
-        if (now - watch.ReadAt < 600) return;
-        watch.ReadAt = now;
-
-        var provider = ProviderFor(page);
-        IReadOnlyList<ChatMessage> messages;
-        try { messages = await provider.ReadHistoryAsync(page); }
-        catch (PlaywrightException error)
-        {
-            // The page may be navigating; try again next round.
-            Log.Warning($"Could not read the conversation: {FirstLine(error.Message)}");
-            return;
-        }
-        var elapsed = now - watch.StartedAt;
-        if (messages.Count != watch.Count) { watch.Count = messages.Count; watch.CountSince = now; }
-        var steady = now - watch.CountSince >= 1_500;
-        // A conversation renders in steps after its address changes (prompts first, replies
-        // later): wait until it ends with a reply and its message count holds, but not forever.
-        var settled = provider.IsConversationUrl(url)
-            ? (steady && messages.Count > 0 && !messages[^1].IsUser) || elapsed >= 12_000
-            : steady || elapsed >= 3_000;
-        if (!settled) return;
-        _historyUrl = url;
-        _historyWatch = null;
-        Log.Info($"Loaded the conversation messages={messages.Count}");
-        HistoryLoaded?.Invoke(IdOf(page), url, messages);
-    }
-
     /// <summary>Chromium throttles hidden tabs; make the selected chat behave as focused.</summary>
     private async Task SyncFocusEmulationAsync()
     {
-        var page = FindPage(_selectedTabId);
+        var page = _page;
         if (page == _focusPage) return;
         await ClearFocusEmulationAsync();
         if (page is null) return;
@@ -515,40 +491,16 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     }
 
     // ------------------------------------------------------------------
-    // Requests: composer, destinations, models
+    // Requests: composer and models
 
     public void RequestClear(string tabId) => Enqueue(async () =>
     {
         var page = FindPage(tabId);
-        if (page is null) { ClearFinished?.Invoke(false, "Selected chat window is no longer available"); return; }
+        if (page is null) { ClearFinished?.Invoke(false, "The chat is no longer available"); return; }
         try { await ProviderFor(page).ClearComposerAsync(page); ClearFinished?.Invoke(true, "Text cleared"); }
         catch (Exception error) when (error is PlaywrightException or TimeoutException)
         {
             ClearFinished?.Invoke(false, $"Could not clear the input: {error.Message}");
-        }
-    });
-
-    public void RequestDestinations(string tabId) => Enqueue(async () =>
-    {
-        var page = FindPage(tabId);
-        if (page is null) return;
-        try { DestinationsChanged?.Invoke(tabId, await ProviderFor(page).ListDestinationsAsync(page)); }
-        catch (PlaywrightException error) { Log.Warning($"Could not list projects and recent chats: {error.Message}"); }
-    });
-
-    public void RequestOpenDestination(string tabId, string url) => Enqueue(async () =>
-    {
-        var page = FindPage(tabId);
-        if (page is null) { DestinationOpened?.Invoke(false, "Selected chat window is no longer available"); return; }
-        try
-        {
-            await ProviderFor(page).OpenDestinationAsync(page, url);
-            DestinationOpened?.Invoke(true, url);
-        }
-        catch (Exception error) when (error is PlaywrightException or InvalidOperationException or ArgumentException)
-        {
-            Log.Error("Unable to open the selected project or chat", error);
-            DestinationOpened?.Invoke(false, $"Could not open the project or chat: {error.Message}");
         }
     });
 
@@ -563,7 +515,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     public void RequestSelectModel(string tabId, string modelId, string thinkingId) => Enqueue(async () =>
     {
         var page = FindPage(tabId);
-        if (page is null) { ModelSelected?.Invoke(false, "Selected chat window is no longer available"); return; }
+        if (page is null) { ModelSelected?.Invoke(false, "The chat is no longer available"); return; }
         try
         {
             var state = await ProviderFor(page).SelectModelAsync(page, modelId, thinkingId);
@@ -630,7 +582,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     {
         if (ct.IsCancellationRequested) { DictationFinished?.Invoke(true, "", "Dictation cancelled"); return; }
         var page = FindPage(tabId);
-        if (page is null) { DictationStarted?.Invoke(false, "Selected chat window is no longer available"); return; }
+        if (page is null) { DictationStarted?.Invoke(false, "The chat is no longer available"); return; }
         var provider = ProviderFor(page);
         if (!provider.Capabilities.HasFlag(Capability.Dictation))
         {
@@ -689,7 +641,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     private async Task EndDictationAsync(string tabId, bool cancel)
     {
         var page = FindPage(tabId);
-        if (page is null) { DictationFinished?.Invoke(false, "", "Selected chat window is no longer available"); return; }
+        if (page is null) { DictationFinished?.Invoke(false, "", "The chat is no longer available"); return; }
         var provider = ProviderFor(page);
         _dictationInitialText.Remove(tabId, out var initial);
         initial ??= "";
@@ -775,6 +727,7 @@ public sealed partial class ChatBrowser : IAsyncDisposable
     /// <summary>Stop the reply being written or read aloud.</summary>
     public void RequestStopReply() => Enqueue(async () =>
     {
+        _pendingSend = null;
         var response = _activeResponse;
         var reading = _activeReading;
         _activeResponse = null;
@@ -814,13 +767,46 @@ public sealed partial class ChatBrowser : IAsyncDisposable
             _activeReading = null;
         }
         var page = FindPage(pending.TabId);
-        if (page is null) { _pendingSend = null; SendFinished?.Invoke(false, pending.Text, "Selected chat window is no longer available"); return; }
+        if (page is null) { _pendingSend = null; SendFinished?.Invoke(false, pending.Text, "The chat is no longer available"); return; }
         var provider = ProviderFor(page);
         Step("send: usage limit check");
         var usage = await provider.UsageLimitMessageAsync(page);
         if (usage.Length > 0) { _pendingSend = null; SendFinished?.Invoke(false, pending.Text, usage); return; }
         Step("send: dismiss popups");
         await provider.DismissBlockingPopupAsync(page);
+        // Interrupting the first turn can discard the opening prompt. Keep the user's
+        // first question queued until the site has finished the opening exchange.
+        if (_awaitingOpeningReply)
+        {
+            Step("send: wait for the opening reply");
+            var opening = await provider.ResponseSnapshotAsync(page, null);
+            if (opening.ErrorMessage is { } error)
+            {
+                _pendingSend = null;
+                SendFinished?.Invoke(false, pending.Text, error);
+                return;
+            }
+            // Gemini can render the reply actions before the composer accepts another message.
+            var now = Environment.TickCount64;
+            if (opening.HasNewTurn && !opening.IsGenerating && opening.HasCompletionControls)
+                _openingCompleteSince ??= now;
+            else _openingCompleteSince = null;
+            if (_openingCompleteSince is null || now - _openingCompleteSince < 1_000)
+            {
+                if (Environment.TickCount64 - pending.StartedAt >= ReplyTimeoutSeconds * 1000)
+                {
+                    _pendingSend = null;
+                    SendFinished?.Invoke(false, pending.Text, "Timed out waiting for the previous reply to finish");
+                }
+                else if (!pending.WaitingNotified)
+                {
+                    pending.WaitingNotified = true;
+                    ResponseChanged?.Invoke("Waiting for the opening reply…", "");
+                }
+                return;
+            }
+            _awaitingOpeningReply = false;
+        }
         _activeResponse = null; // A new prompt supersedes tracking of the prior reply.
 
         Step("send: check for a reply in progress");

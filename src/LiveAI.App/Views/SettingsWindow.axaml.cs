@@ -32,6 +32,6 @@ public partial class SettingsWindow : Window
 
     public void ShowPage(string page) => NavList.SelectedIndex = page switch
     {
-        "shortcuts" => 1, "chat" => 2, "screenshots" => 3, "recording" => 4, "reading" => 5, "pet" => 6, "about" => 7, _ => 0,
+        "shortcuts" => 1, "chat" => 2, "prompts" => 3, "screenshots" => 4, "recording" => 5, "reading" => 6, "pet" => 7, "about" => 8, _ => 0,
     };
 }

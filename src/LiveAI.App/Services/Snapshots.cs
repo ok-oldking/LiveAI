@@ -14,7 +14,7 @@ namespace LiveAI.App.Services;
 /// </summary>
 public static class Snapshots
 {
-    private static readonly string[] Pages = ["general", "shortcuts", "chat", "screenshots", "recording", "reading", "pet", "about"];
+    private static readonly string[] Pages = ["general", "shortcuts", "chat", "prompts", "screenshots", "recording", "reading", "pet", "about"];
 
     public static async Task RenderAsync(string folder, OverlayWindow overlay, Func<SettingsWindow> openSettings, bool exitAfter, Action exit)
     {
@@ -28,8 +28,6 @@ public static class Snapshots
                 Save(overlay, Path.Combine(folder, $"overlay-{language}.png"));
                 if (language == "en")
                 {
-                    if (await overlay.OpenChatsMenuAsync() is { } menu) Save(menu, Path.Combine(folder, "overlay-chats-menu-en.png"));
-                    overlay.CloseChatsMenu();
                     var dialog = new CloseChoiceWindow { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
                     dialog.Position = new PixelPoint(-30000, -30000);
                     dialog.Show();
@@ -44,7 +42,7 @@ public static class Snapshots
                     settings.ShowPage(page);
                     await Settle();
                     Save(settings, Path.Combine(folder, $"settings-{page}-{language}.png"));
-                    if (language == "zh") break; // One Chinese page is enough to check the fonts.
+                    if (language == "zh" && page == "prompts") break;
                 }
                 if (exitAfter || language == "en") settings.Close();
             }

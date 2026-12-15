@@ -79,6 +79,12 @@
         </ListBoxItem>
         <ListBoxItem>
           <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconChat}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Prompts'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconCamera}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Screenshots'}" VerticalAlignment="Center" />
           </StackPanel>
@@ -123,7 +129,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Language'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'The language of LiveAI itself. Replies follow what you ask in.'}" TextWrapping="Wrap" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'Sets the interface language and which prompt list to use.'}" TextWrapping="Wrap" />
                   </StackPanel>
                   <ComboBox AutomationProperties.Name="{l:Tr 'Language'}" Grid.Column="1" Width="200" ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}" VerticalAlignment="Center" />
                 </Grid>
@@ -203,7 +209,7 @@
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Chat site'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'Opened when no chat is open yet.'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'LiveAI starts a new chat here at launch.'}" TextWrapping="Wrap" />
                   </StackPanel>
                   <ComboBox AutomationProperties.Name="{l:Tr 'Chat site'}" Grid.Column="1" Width="200" ItemsSource="{Binding Sites}" SelectedItem="{Binding DefaultSite}" VerticalAlignment="Center" />
                 </Grid>
@@ -234,6 +240,44 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Uses Chrome or Edge with its own profile, so your normal browsing is untouched.'}" />
                 <CheckBox IsChecked="{Binding BrowserHeadless}" Content="{l:Tr 'Run it hidden once you are signed in'}" />
                 <TextBlock Classes="caption" Text="{Binding BrowsersFound}" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Prompts'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap"
+                       Text="{l:Tr 'LiveAI sends the selected prompt as the first message in each new chat. Each app language has its own list and selection.'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Opening prompt'}" />
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Opening prompt'}" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding PromptChoices}" SelectedItem="{Binding SelectedPrompt}">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:PromptEditor">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <Button Grid.Column="1" Command="{Binding AddPromptCommand}" Content="{l:Tr 'Add prompt'}"
+                          ToolTip.Tip="{l:Tr 'Start with a copy of the selected prompt'}" />
+                  <Button Grid.Column="2" Command="{Binding DeletePromptCommand}" Content="{l:Tr 'Delete'}"
+                          IsEnabled="{Binding !SelectedPrompt.IsReadOnly}" />
+                </Grid>
+                <Separator />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Name'}" />
+                <TextBox AutomationProperties.Name="{l:Tr 'Name'}" Text="{Binding SelectedPrompt.Name}"
+                         IsReadOnly="{Binding SelectedPrompt.IsReadOnly}" />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Prompt text'}" />
+                <TextBox AutomationProperties.Name="{l:Tr 'Prompt text'}" Text="{Binding SelectedPrompt.Text}"
+                         IsReadOnly="{Binding SelectedPrompt.IsReadOnly}" AcceptsReturn="True" TextWrapping="Wrap"
+                         Height="156" VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                <TextBlock Classes="caption" IsVisible="{Binding SelectedPrompt.IsReadOnly}" TextWrapping="Wrap"
+                           Text="{l:Tr 'The default prompt is read-only. Choose Add prompt to make an editable copy.'}" />
+                <TextBlock Foreground="{StaticResource WarningBrush}" IsVisible="{Binding SelectedPrompt.IsIncomplete}"
+                           TextWrapping="Wrap" Text="{l:Tr 'Enter both a name and prompt text to save your changes.'}" />
               </StackPanel>
             </Border>
           </StackPanel>

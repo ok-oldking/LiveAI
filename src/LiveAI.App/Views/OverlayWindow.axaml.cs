@@ -3,10 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using LiveAI.App.Services;
 using LiveAI.App.ViewModels;
-using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
 using static LiveAI.Core.Localization.Localizer;
 
@@ -29,7 +27,6 @@ public partial class OverlayWindow : Window
     private sealed record ResizeDrag(PixelPoint Start, double Width, double Height, bool Horizontal, bool Vertical);
     private ResizeDrag? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
-    private readonly MenuFlyout ChatsMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
     public OverlayWindow()
     {
@@ -62,7 +59,6 @@ public partial class OverlayWindow : Window
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(OverlayViewModel.ModelState)) BuildModelMenu();
-            else if (e.PropertyName == nameof(OverlayViewModel.Destinations)) BuildChatsMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) { ScrollReplyToEnd(); FollowVoice(); }
             else if (e.PropertyName is nameof(OverlayViewModel.ReadingProgress) or nameof(OverlayViewModel.IsReading))
@@ -81,33 +77,18 @@ public partial class OverlayWindow : Window
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
         ModelButton.Flyout = ModelMenu;
-        ChatsButton.Flyout = ChatsMenu;
         ModelMenu.Opening += (_, _) => { if (_vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
-        ChatsMenu.Opening += (_, _) => _vm.RefreshDestinations();
         PositionChanged += (_, _) => _geometryTimer.Start();
         SizeChanged += KeepBottomEdge;
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(() =>
         {
             BuildModelMenu();
-            BuildChatsMenu();
             UpdateKeycaps();
             Infrastructure.AccessibleNames.FromToolTips(this);
         }, DispatcherPriority.Background);
         BuildModelMenu();
-        BuildChatsMenu();
         UpdateKeycaps();
     }
-
-    /// <summary>Open the chats menu and return what draws it, for snapshots.</summary>
-    public async Task<Control?> OpenChatsMenuAsync()
-    {
-        ChatsMenu.ShowAt(ChatsButton);
-        await Task.Delay(400);
-        return ChatsButton.GetVisualDescendants().OfType<MenuFlyoutPresenter>().FirstOrDefault()
-               ?? ChatsMenu.Items.OfType<MenuItem>().FirstOrDefault()?.FindAncestorOfType<MenuFlyoutPresenter>();
-    }
-
-    public void CloseChatsMenu() => ChatsMenu.Hide();
 
     /// <summary>Skip restoring the saved position (used when rendering snapshots off-screen).</summary>
     public bool KeepPosition { get; set; }
@@ -241,7 +222,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ChatsMenu.IsOpen || ModelMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        ModelMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -445,68 +426,6 @@ public partial class OverlayWindow : Window
             ModelMenu.Items.Add(item);
         }
     }
-
-    private void BuildChatsMenu()
-    {
-        if (ChatsMenu is null) return;
-        ChatsMenu.Items.Clear();
-        var newChat = new MenuItem { Header = T("New chat"), Icon = MenuIcon("IconPlus") };
-        newChat.Click += (_, _) => _vm.NewChatCommand.Execute(null);
-        ChatsMenu.Items.Add(newChat);
-        AddProjects(_vm.Destinations.Projects);
-        AddDestinations(T("Recent chats"), _vm.Destinations.Chats);
-        ChatsMenu.Items.Add(new Separator());
-        var open = new MenuItem { Header = T("Open a chat site") };
-        foreach (var site in _host.Browser.Providers.Values)
-        {
-            var siteItem = new MenuItem { Header = site.DisplayName };
-            siteItem.Click += (_, _) => _vm.OpenSite(site.Id);
-            open.Items.Add(siteItem);
-        }
-        ChatsMenu.Items.Add(open);
-        var show = new MenuItem { Header = T("Show the browser"), Icon = MenuIcon("IconBrowser") };
-        show.Click += (_, _) => _vm.ShowBrowserCommand.Execute(null);
-        ChatsMenu.Items.Add(show);
-    }
-
-    /// <summary>Each project opens a submenu: a new chat in it, then its recent chats.</summary>
-    private void AddProjects(IReadOnlyList<Destination> projects)
-    {
-        if (projects.Count == 0) return;
-        ChatsMenu.Items.Add(new Separator());
-        ChatsMenu.Items.Add(new MenuItem { Header = T("Projects"), IsEnabled = false });
-        foreach (var project in projects)
-        {
-            var item = new MenuItem { Header = project.Title, Icon = MenuIcon("IconChat") };
-            var newChat = new MenuItem { Header = T("New chat in this project"), Icon = MenuIcon("IconPlus") };
-            newChat.Click += (_, _) => _vm.OpenDestination(project);
-            item.Items.Add(newChat);
-            if (project.ChatList.Count > 0) item.Items.Add(new Separator());
-            foreach (var chat in project.ChatList)
-            {
-                var chatItem = new MenuItem { Header = chat.Title };
-                chatItem.Click += (_, _) => _vm.OpenDestination(chat);
-                item.Items.Add(chatItem);
-            }
-            ChatsMenu.Items.Add(item);
-        }
-    }
-
-    private void AddDestinations(string header, IReadOnlyList<Destination> destinations)
-    {
-        if (destinations.Count == 0) return;
-        ChatsMenu.Items.Add(new Separator());
-        ChatsMenu.Items.Add(new MenuItem { Header = header, IsEnabled = false });
-        foreach (var destination in destinations.Take(12))
-        {
-            var item = new MenuItem { Header = destination.Title };
-            item.Click += (_, _) => _vm.OpenDestination(destination);
-            ChatsMenu.Items.Add(item);
-        }
-    }
-
-    private static PathIcon MenuIcon(string key) =>
-        new() { Data = (Avalonia.Media.Geometry)Application.Current!.FindResource(key)!, Width = 12, Height = 12 };
 
     // ------------------------------------------------------------------
     // Geometry

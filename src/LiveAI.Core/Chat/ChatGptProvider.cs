@@ -27,7 +27,6 @@ public sealed partial class ChatGptProvider : IChatProvider
         "textarea[name=\"prompt-textarea\"]:visible";
 
     private const int PromptAcceptTimeoutMs = 10_000;
-    private const int RecentChatLimit = 12;
     private const int DictationResultTimeoutMs = 20_000;
     private const int DictationPollMs = 200;
 
@@ -160,7 +159,7 @@ public sealed partial class ChatGptProvider : IChatProvider
         else if (preserveAttachments && await ScreenshotUploadStateAsync(page) != "missing")
             await WaitForScreenshotUploadAsync(page);
 
-        // Project side panes can coexist with a background composer: use the form we filled.
+        // Use the form we filled when multiple composers are present.
         var form = composer.Locator("xpath=ancestor::form[1]");
         var sendButton = form.Locator(
             "button[data-testid=\"send-button\"]:visible, " +
@@ -676,42 +675,12 @@ public sealed partial class ChatGptProvider : IChatProvider
     }
 
     // ------------------------------------------------------------------
-    // Projects and recent chats
+    public bool IsNewChatUrl(string url) => MatchesUrl(url) && new Uri(url).AbsolutePath == "/";
 
-    public async Task<Destinations> ListDestinationsAsync(IPage page)
-    {
-        var found = await page.EvaluateAsync<JsonElement>(PageScripts.Get("chatgpt.destinations_script"), RecentChatLimit);
-        List<Destination> Read(IEnumerable<JsonElement> items) => items
-            .Select(item => (Title: item.Str("title"), Url: item.Str("url"), Item: item))
-            .Where(item => MatchesUrl(item.Url))
-            .Select(item => new Destination(item.Title.Length > 0 ? item.Title : item.Url, item.Url,
-                item.Item.TryGetProperty("chats", out _) ? Read(item.Item.Items("chats")) : null))
-            .ToList();
-        return new Destinations(Read(found.Items("projects")), Read(found.Items("chats")));
-    }
-
-    public bool IsConversationUrl(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) && MatchesUrl(url) && uri.AbsolutePath.Contains("/c/", StringComparison.Ordinal);
-
-    // The history script runs every reply through the live reply reader, so both render alike.
-    private static string HistoryScript => PageScripts.Get("chatgpt.history_script")
-        .Replace("__READ_CONTENT__", PageScripts.ResponseContent.Trim(), StringComparison.Ordinal);
-
-    public async Task<IReadOnlyList<ChatMessage>> ReadHistoryAsync(IPage page)
-    {
-        var found = await page.EvaluateAsync<JsonElement>(HistoryScript);
-        return found.Items()
-            .Select(item => new ChatMessage(item.Str("role"), item.Str("text"), item.Str("html"), (int)(item.Num("images") ?? 0),
-                item.Items("pictures").Select(p => p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "")
-                    .Where(p => p.Length > 0).ToList()))
-            .ToList();
-    }
-
-    public async Task OpenDestinationAsync(IPage page, string url)
-    {
-        if (!MatchesUrl(url)) throw new ArgumentException($"Not a ChatGPT address: {url}");
-        await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30_000 });
-    }
+    public async Task<bool> IsNewChatReadyAsync(IPage page) =>
+        IsNewChatUrl(page.Url)
+        && await Dom.IsVisibleAsync(page.Locator(ComposerSelector).First)
+        && await page.Locator("[data-message-author-role], [data-turn='user'], [data-turn='assistant']").CountAsync() == 0;
 
     // ------------------------------------------------------------------
     // Model and thinking effort
