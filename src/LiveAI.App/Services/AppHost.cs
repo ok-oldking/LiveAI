@@ -31,7 +31,7 @@ public sealed class AppHost : IAsyncDisposable
     public LocalDictation Dictation { get; }
 
     /// <summary>Whether speech is recognized on this PC rather than by the chat site.</summary>
-    public bool UsesLocalRecording => Chat is not IWebChatFeatures || Settings.RecordingBackend == "sherpa";
+    public bool UsesLocalRecording => Chat is DesktopChatBackend ? !Settings.DesktopDictation : Settings.RecordingBackend == "sherpa";
 
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
     public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0

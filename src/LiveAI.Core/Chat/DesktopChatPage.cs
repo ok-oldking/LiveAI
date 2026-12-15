@@ -12,6 +12,11 @@ public interface IDesktopChatWindow
     void Show();
 }
 
+public interface IDesktopDictationWindow
+{
+    void ClearTranscript(string editorId, string transcript);
+}
+
 public interface IDesktopImageUpload
 {
     Task AttachAsync(string editorId, IReadOnlyList<string> files, CancellationToken token);
@@ -22,6 +27,9 @@ internal sealed class DesktopChatPage
     public required string Editor { get; init; }
     public required string Title { get; init; }
     public required string Mode { get; init; }
+    public string? Dictate { get; init; }
+    public DesktopControl? ModelButton { get; init; }
+    public string ModelLabel { get; init; } = "";
     public string? NewChat { get; init; }
     public string? Send { get; init; }
     public string? Stop { get; init; }
@@ -59,9 +67,17 @@ internal sealed class DesktopChatPage
             (n.Name.StartsWith("Change project: ") || n.Name.StartsWith("更改项目")))?.Name;
         var codex = actions.Any(n => n.Name is "Change permissions" or "更改权限")
             || nodes[editor].Name is "Work with Codex" or "与 Codex 协作";
+        var model = actions.FirstOrDefault(n => n.Name is "Select ChatGPT model" or "选择 ChatGPT 模型"
+            || n.Name.StartsWith("GPT-", StringComparison.OrdinalIgnoreCase));
+        var modelName = model == null ? "" : nodes.Skip(nodes.IndexOf(model) + 1)
+            .TakeWhile(n => n.Role != "button").FirstOrDefault(n => n.Role == "description")?.Name
+            ?? model.Name.Split('\u00a0')[0].Trim();
         var page = new DesktopChatPage
         {
             Editor = nodes[editor].Id,
+            Dictate = actions.FirstOrDefault(n => n.Name is "Dictate" or "听写" or "语音输入")?.Id,
+            ModelButton = model,
+            ModelLabel = modelName,
             NeedsInput = editor != firstEditor,
             Mode = codex ? "Codex" : "ChatGPT",
             Title = project?.Replace("Change project: ", "") ?? (title is "ChatGPT" or "Codex" ? "" : title),

@@ -51,6 +51,7 @@ public sealed class AppSettings
     public int PetIdleSeconds { get; set; } = 10;
 
     /// <summary>"sherpa" (recognized on this PC by the shipped sherpa-onnx models) or "web" (the chat site's dictation).</summary>
+    public bool DesktopDictation { get; set; }
     public string RecordingBackend { get; set; } = "sherpa";
     /// <summary>"web" (the chat site's Read aloud) or "audiocpp".</summary>
     public string PlayingBackend { get; set; } = "web";

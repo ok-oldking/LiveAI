@@ -100,6 +100,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
     public bool CanNavigate => !IsDictating && !(IsDesktopChat && IsReplyPending);
     private string ConnectingStatus => IsDesktopChat ? "Connecting to Codex Desktop…" : "Connecting to the browser…";
+    private IChatDictation? RemoteDictation => _host.Chat as IChatDictation;
     private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
     private AppSettings Settings => _host.Settings;
 
@@ -136,6 +137,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private string _modelLabel = "";
     [ObservableProperty] private IReadOnlyList<Choice> _promptChoices = [];
     [ObservableProperty] private Choice? _selectedPrompt;
+    [ObservableProperty] private string _desktopTitle = "Codex Desktop";
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
@@ -268,7 +270,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.StatusChanged += message => Post(() =>
         {
             BrowserStatus = T(message);
-            if (IsDesktopChat && IsConnected) ModelLabel = message;
+            if (IsDesktopChat && IsConnected) DesktopTitle = T(message);
             if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
         });
         chat.ConnectionChanged += connected => Post(() => IsConnected = connected);
@@ -293,6 +295,11 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (success && chat is not IWebChatFeatures && _host.UsesLocalVoice) _host.Voice.Update(ReplyText, true);
             OnResponseFinished(success, message);
         });
+        if (chat is IChatDictation dictation)
+        {
+            dictation.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
+            dictation.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
+        }
         if (chat is IWebChatFeatures web) WireWebFeatures(web);
         if (chat is not IModelPicker picker) return;
         picker.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
@@ -322,8 +329,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         web.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
         web.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
         web.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
-        web.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
-        web.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
         web.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
     }
 
@@ -348,12 +353,14 @@ public sealed partial class OverlayViewModel : ObservableObject
             ForgetAddedScreenshots(clearInBrowser: false);
             ClearConversation();
             ModelState = ModelPickerState.Empty;
-            ModelLabel = IsDesktopChat ? "Codex Desktop" : "";
+            DesktopTitle = "Codex Desktop";
+            ModelLabel = IsDesktopChat ? T("Model") : "";
             SetStatus("");
             return;
         }
         SetStatus("");
-        ModelLabel = session.Label is { } title ? T(title) : _host.Chat.DisplayName(session.ProviderId);
+        if (IsDesktopChat) DesktopTitle = session.Label is { } title ? T(title) : "Codex Desktop";
+        else ModelLabel = _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -394,7 +401,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (Session is not { } session || tabId != session.Id) return;
         ModelState = state;
         var selected = state.Selected;
-        ModelLabel = selected is null ? _host.Chat.DisplayName(session.ProviderId)
+        ModelLabel = selected is null ? (IsDesktopChat ?
+                (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model")) : _host.Chat.DisplayName(session.ProviderId))
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
     }
@@ -402,7 +410,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void SelectModel(string modelId, string thinkingId)
     {
         if (Session is not { } tab) return;
-        _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
+        if (!IsDesktopChat) _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
         (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
@@ -635,7 +643,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         var local = _host.UsesLocalRecording;
-        if (!local && (Web is null || !SelectedChatAccepts(Capability.Dictation)))
+        if (!local && (RemoteDictation is null || !SelectedChatAccepts(Capability.Dictation)))
         {
             _dictationHeld = false;
             ShowError("This chat site has no voice input");
@@ -649,7 +657,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationPicture = null;
         _localDictation = local;
         Dictation = DictationPhase.Starting;
-        SetStatus(local ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
+        SetStatus(local || IsDesktopChat ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
 
         byte[]? screenshot = null;
         // Screenshots added with the shortcut are sent instead of a new one.
@@ -682,6 +690,12 @@ public sealed partial class OverlayViewModel : ObservableObject
             _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttLanguage, _host.Settings.SttInputDevice);
             return;
         }
+        if (IsDesktopChat)
+        {
+            _dictationScreenshot = screenshot;
+            _startCancel = RemoteDictation!.RequestStartDictation(tab.Id, null);
+            return;
+        }
         _dictationScreenshotAttached = screenshot is not null;
         if (screenshot is not null) ForgetAddedScreenshots(clearInBrowser: false);
         _startCancel = Web!.RequestStartDictation(tab.Id, screenshot);
@@ -690,13 +704,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void FinishListening(string tabId)
     {
         if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: false);
-        else Web?.RequestFinishDictation(tabId);
+        else RemoteDictation?.RequestFinishDictation(tabId);
     }
 
     private void CancelListening(string tabId)
     {
         if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true);
-        else Web?.RequestCancelDictation(tabId);
+        else RemoteDictation?.RequestCancelDictation(tabId);
     }
 
     private void FinishDictation()

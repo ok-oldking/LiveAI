@@ -12,6 +12,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow(SettingsViewModel vm, bool firstRun) : this()
     {
         DataContext = vm;
+        DesktopModelPicker.DropDownOpened += (_, _) => vm.RefreshDesktopModels();
         foreach (var box in new[] { HoldBox, PlainBox, AddBox }) box.RecordingChanged += vm.SetRecordingShortcut;
         BrowseAudioCpp.Click += async (_, _) =>
         {

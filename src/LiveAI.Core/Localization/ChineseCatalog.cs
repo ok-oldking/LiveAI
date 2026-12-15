@@ -6,6 +6,18 @@ public static class ChineseCatalog
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
         // Desktop chat
+        ["Chat"] = "对话",
+        ["Open a new browser chat at launch."] = "启动时在浏览器中新建对话。",
+        ["Connect to the active desktop chat at launch."] = "启动时连接桌面应用中的当前对话。",
+        ["Open the desktop chat you want to use, then connect in Chat settings."] = "在桌面应用中打开目标对话，然后在“对话”设置中连接。",
+        ["Choose a model"] = "选择模型",
+        ["Use Codex Desktop dictation"] = "使用 Codex 桌面版听写",
+        ["Allow microphone access in Codex Desktop. Keep the selected chat open with an empty draft."] = "请允许 Codex 桌面版使用麦克风，打开所选对话并清空草稿。",
+        ["Use Recent chats to choose a project or chat. Open it in Codex Desktop to change models or dictate."] = "在“最近的对话”中选择项目或对话。要切换模型或听写，请在 Codex 桌面版中打开该对话。",
+        ["Open the selected chat in Codex Desktop and reconnect to use this control."] = "请在 Codex 桌面版中打开所选对话并重新连接，再使用此功能。",
+        ["Could not read the model menu in Codex Desktop."] = "无法读取 Codex 桌面版的模型菜单。",
+        ["Check microphone access and the Dictate button in Codex Desktop."] = "请检查 Codex 桌面版的麦克风权限和听写按钮。",
+        ["No automatic reading"] = "不自动朗读",
         ["Attaching screenshots…"] = "正在添加截图…",
         ["Select a chat in Recent chats."] = "请在“最近的对话”中选择聊天。",
         ["Check the image attachments in Codex Desktop. Nothing was sent."] = "请检查 Codex 桌面版中的图片附件。消息尚未发送。",

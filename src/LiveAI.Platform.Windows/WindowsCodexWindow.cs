@@ -7,7 +7,7 @@ namespace LiveAI.Platform.Windows;
 
 /// <summary>Windows UI Automation for the signed-in ChatGPT/Codex Electron window.
 /// Invoke controls directly, using Edit → Paste instead of global keystrokes.</summary>
-public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopImageUpload
+public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopImageUpload, IDesktopDictationWindow
 {
     private IUIAutomation? _automation;
     private readonly Dictionary<string, IUIAutomationElement> _controls = new();
@@ -71,16 +71,17 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
             var role = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) as string;
             if (role == "textbox" && element.CachedClassName?.StartsWith("ProseMirror") == true) role = "composer";
             if (role is not ("button" or "composer" or "main" or "document" or "heading" or "description"
-                or "progressbar" or "menuitem" or "banner" or "list" or "listitem" or "group" or "status")) continue;
+                or "progressbar" or "menuitem" or "menuitemradio" or "banner" or "list" or "listitem" or "group" or "status")) continue;
             if (element.GetCachedPropertyValue(UIA_PropertyIds.UIA_RuntimeIdPropertyId) is not int[] runtimeId)
                 continue;
             var id = string.Join(".", runtimeId);
             bool current = false;
-            if (role is "button" or "composer" or "menuitem")
+            if (role is "button" or "composer" or "menuitem" or "menuitemradio")
             {
                 _controls[id] = element;
                 var aria = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaPropertiesPropertyId) as string;
-                current = aria?.Contains("current=page") == true;
+                current = role == "menuitemradio" ? aria?.Contains("checked=true") == true :
+                    aria?.Contains("current=page") == true;
             }
             result.Add(new DesktopControl(id, role, element.CachedName ?? "", element.CachedIsEnabled != 0, current));
         }
@@ -92,24 +93,38 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
 
     public string Draft(string editorId) => Editor(editorId).CurrentValue;
 
+    public void ClearTranscript(string editorId, string transcript)
+    {
+        var editor = Editor(editorId);
+        if (string.IsNullOrWhiteSpace(transcript) || editor.CurrentValue != transcript) throw new InvalidOperationException();
+        KeepFocus(() => editor.SetValue(""));
+    }
+
     public void Invoke(string buttonId)
     {
         var button = _controls[buttonId];
         if (button.CurrentIsEnabled == 0) throw new InvalidOperationException();
         // Some Codex sidebar entries expose only the legacy default action.
         // Pick one supported pattern before acting. Never repeat a failed invocation.
-        if (button.CurrentName is "Send" or "Send message" or "Send prompt" or "发送" or "发送消息")
+        if (button.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) is "menuitem" or "menuitemradio" ||
+            button.CurrentName.StartsWith("GPT-", StringComparison.OrdinalIgnoreCase) ||
+            button.CurrentName is "Send" or "Send message" or "Send prompt" or "发送" or "发送消息"
+                or "Dictate" or "听写" or "语音输入" or "Stop dictation" or "停止听写"
+                or "Cancel dictation" or "取消听写" or "Starting dictation; click to cancel"
+                or "Select ChatGPT model" or "选择 ChatGPT 模型")
             InvokeInBackground(button);
         else if (button.GetCurrentPattern(UIA_PatternIds.UIA_InvokePatternId) is IUIAutomationInvokePattern invoke)
             invoke.Invoke();
         else InvokeAccessibleControl(button);
     }
 
-    private void InvokeInBackground(IUIAutomationElement control)
+    private void InvokeInBackground(IUIAutomationElement control) => KeepFocus(() => InvokeAccessibleControl(control));
+
+    private void KeepFocus(Action action)
     {
         var previous = Native.GetForegroundWindow();
         var renderer = FindWindowEx(_window, 0, "Chrome_RenderWidgetHostHWND", null);
-        try { InvokeAccessibleControl(control); }
+        try { action(); }
         finally
         {
             // Some Electron builds activate on a menu action. Only undo a switch
@@ -138,7 +153,7 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
     {
         var renderer = FindWindowEx(_window, 0, "Chrome_RenderWidgetHostHWND", null);
         var iid = typeof(IAccessible).GUID;
-        const int client = -4, pushButton = 43, menuItem = 12;
+        const int client = -4, pushButton = 43, menuItem = 12, radioButton = 45, menuButton = 57;
         if (renderer == 0 || AccessibleObjectFromWindow(renderer, client, ref iid, out var accessible) < 0)
             throw new InvalidOperationException();
         var rect = button.CurrentBoundingRectangle;
@@ -149,7 +164,7 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
             accessible = child;
         for (int i = 0; i < 6; i++)
         {
-            if (accessible.get_accRole(0) is pushButton or menuItem && accessible.get_accName(0) == button.CurrentName)
+            if (accessible.get_accRole(0) is pushButton or menuItem or radioButton or menuButton && accessible.get_accName(0) == button.CurrentName)
             {
                 accessible.accLocation(out var left, out var top, out var width, out var height, 0);
                 if (Math.Abs(left - rect.left) > 2 || Math.Abs(top - rect.top) > 2 ||

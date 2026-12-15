@@ -41,15 +41,21 @@ public interface IModelPicker
     event Action<bool, string>? ModelSelected;
 }
 
+public interface IChatDictation
+{
+    CancellationTokenSource RequestStartDictation(string sessionId, byte[]? screenshotWebp);
+    void RequestFinishDictation(string sessionId);
+    void RequestCancelDictation(string sessionId);
+    event Action<bool, string>? DictationStarted;
+    event Action<bool, string, string>? DictationFinished;
+}
+
 /// <summary>Optional remote composer and rich reply features of a chat website.</summary>
-public interface IWebChatFeatures
+public interface IWebChatFeatures : IChatDictation
 {
     void RequestAddScreenshot(string sessionId, byte[] webp);
     void RequestRemoveAttachment(string sessionId, int fromEnd);
     void RequestClearAttachments(string sessionId);
-    CancellationTokenSource RequestStartDictation(string sessionId, byte[]? screenshotWebp);
-    void RequestFinishDictation(string sessionId);
-    void RequestCancelDictation(string sessionId);
     void RequestStopReading();
 
     event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
@@ -58,7 +64,5 @@ public interface IWebChatFeatures
     event Action<string>? ReadingStarted;
     event Action<string, double>? ReadingProgress;
     event Action<bool, string>? ReadingFinished;
-    event Action<bool, string>? DictationStarted;
-    event Action<bool, string, string>? DictationFinished;
     event Action<bool, string>? ClearFinished;
 }

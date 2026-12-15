@@ -218,6 +218,8 @@ public class DesktopChatTests
         public int Polls;
         public bool LostReceipt;
         public JsonElement Sent;
+        public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<string>>(["gpt-one", "gpt-two"]);
 
         public Task<JsonElement> CallAsync(string name, object arguments, CancellationToken token)
         {
@@ -236,7 +238,7 @@ public class DesktopChatTests
                     var fresh = Sends > 0 && ++Polls > 1;
                     result = new
                     {
-                        thread = new { id = "chatgpt", kind = "chatgpt", status = new { type = "idle" } },
+                        thread = new { id = args.Str("threadId"), kind = args.Str("threadId"), status = new { type = "idle" } },
                         turns = new[]
                         {
                             new { id = fresh ? "new" : "old", status = "completed", items = new object[]
@@ -252,7 +254,7 @@ public class DesktopChatTests
                     Sends++;
                     Sent = args;
                     if (LostReceipt) throw new IOException();
-                    result = new { threadId = "chatgpt" };
+                    result = new { threadId = args.Str("threadId") };
                     break;
                 default: throw new InvalidOperationException(name);
             }
@@ -266,6 +268,7 @@ public class DesktopChatTests
     [InlineData("text")]
     [InlineData("lost receipt")]
     [InlineData("wrong image target")]
+    [InlineData("codex model")]
     public async Task UsesThreadIdAndNeverReplaysAnAmbiguousSend(string scenario)
     {
         var tools = new Tools { LostReceipt = scenario == "lost receipt" };
@@ -279,9 +282,21 @@ public class DesktopChatTests
         Assert.Equal(2, chats.Count);
         var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         backend.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
-        backend.OpenRecentChat(session.Id, chats.Single(c => c.Project == "ChatGPT · Games"));
+        var codex = scenario == "codex model";
+        backend.OpenRecentChat(session.Id, chats.Single(c => c.Project == (codex ? "Codex" : "ChatGPT · Games")));
         var selected = await opened.Task.WaitAsync(Timeout);
         Assert.Equal([Question, "Old reply"], selected.History!.Select(m => m.Text));
+        if (codex)
+        {
+            var options = new TaskCompletionSource<ModelPickerState>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var chosen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            backend.ModelStateChanged += (_, state) => { if (state.Models.Count > 0) options.TrySetResult(state); };
+            backend.ModelSelected += (ok, _) => chosen.TrySetResult(ok);
+            backend.RequestModelOptions(selected.Id);
+            Assert.Equal(["gpt-one", "gpt-two"], (await options.Task.WaitAsync(Timeout)).Models.Select(m => m.Id));
+            backend.RequestSelectModel(selected.Id, "gpt-two", "");
+            Assert.True(await chosen.Task.WaitAsync(Timeout));
+        }
         window.HideWindow = false;
         var replies = new List<string>();
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -290,11 +305,16 @@ public class DesktopChatTests
         backend.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         bool image = scenario == "wrong image target";
         backend.RequestSend(new(selected.Id, Question, image ? [[1]] : []));
-        Assert.Equal(scenario == "text", await done.Task.WaitAsync(Timeout));
+        Assert.Equal(scenario == "text" || codex, await done.Task.WaitAsync(Timeout));
         Assert.Equal(image ? 0 : 1, tools.Sends);
         Assert.Empty(window.Files);
         Assert.Equal(0, window.Writes);
         Assert.Equal(0, window.Clicks);
+        if (codex)
+        {
+            Assert.Equal("gpt-two", tools.Sent.Str("model"));
+            Assert.Equal("local", tools.Sent.Str("hostId"));
+        }
         if (scenario == "text")
         {
             Assert.Equal(["New reply"], replies);

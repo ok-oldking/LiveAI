@@ -51,12 +51,22 @@ as administrator too (LiveAI warns when this happens).
 
 1. Open the signed-in ChatGPT desktop app. Choose **ChatGPT** for a cloud project or
    **Codex** for a local workspace, then open the chat you want to use.
-2. In LiveAI, open **Settings → Chat and browser → Connect to Codex Desktop**.
-   Set **Chat provider** to **Codex Desktop** to reconnect at the next launch.
+2. In LiveAI, open **Settings → Chat and browser** and set **Chat provider** to
+   **Codex Desktop**. The page becomes **Chat**. Choose **Connect to Codex Desktop**
+   and check for **Connected** and the intended chat title. LiveAI reconnects at launch.
 3. Open **Recent chats** to choose a conversation. Check the project and chat title
    before sending. For a new conversation, expand the project in the desktop sidebar
    and choose its new chat action. Refresh the overlay after navigating manually.
-4. Type a prompt or use local dictation. To include screenshots, open the target
+4. Pick a **Model** in Settings or the overlay. For an open chat, LiveAI reads the
+   desktop model menu. Background Codex threads use the models advertised by the
+   connected session for text prompts. Open ChatGPT threads in the desktop window
+   before changing their model.
+5. Type a prompt or use local dictation. To use the desktop microphone instead,
+   enable **Use Codex Desktop dictation** under **Chat** or **Recording**. Allow
+   microphone access in Codex Desktop and open the selected chat with an empty draft.
+   Use the mic button to transcribe into LiveAI for review or hold a talk shortcut
+   and release to send. Desktop dictation can briefly activate the desktop window.
+6. To include screenshots, open the target
    conversation in the desktop window and leave the composer empty. Select a capture
    source, then use the camera button or **Right Shift** to add screenshots before
    sending a prompt. **Right Alt** includes a screenshot with dictation by default.

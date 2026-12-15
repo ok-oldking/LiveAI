@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace LiveAI.Core.Chat;
 
 internal interface ICodexAppTools : IAsyncDisposable
 {
+    Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken token) => Task.FromResult<IReadOnlyList<string>>([]);
     Task<JsonElement> CallAsync(string name, object arguments, CancellationToken token);
 }
 
@@ -72,6 +74,27 @@ internal sealed class CodexAppTools(string node, string directory, string thread
             await DisposeAsync();
             throw;
         }
+    }
+
+    public async Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken token)
+    {
+        // A selected MCP thread has already initialized the server with list_threads.
+        if (_server == null) return [];
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var tools = await RpcAsync("tools/list", new { }, deadline.Token);
+        var send = tools.Items("tools").FirstOrDefault(t => t.Str("name") == "send_message_to_thread");
+        return ModelIds(send.Prop("inputSchema").Prop("properties").Prop("model"));
+    }
+
+    internal static IReadOnlyList<string> ModelIds(JsonElement model)
+    {
+        var ids = model.Items("enum").Where(v => v.ValueKind == JsonValueKind.String)
+            .Select(v => v.GetString()!).Where(v => v.Length > 0).ToList();
+        if (ids.Count != 0) return ids;
+        // Some desktop builds advertise IDs only in the model parameter description.
+        return Regex.Matches(model.Str("description"), @"\bgpt-[a-z0-9.-]+(?=\s*\()", RegexOptions.CultureInvariant)
+            .Select(match => match.Value).Distinct().ToList();
     }
 
     private Task WriteAsync(object message, CancellationToken token) =>

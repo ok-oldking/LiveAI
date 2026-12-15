@@ -163,6 +163,7 @@ public sealed partial class DesktopChatBackend
                 visible = null;
             var args = chat.Arguments();
             args["prompt"] = request.Text;
+            if (chat.Kind == "codex" && _sendModel != null) args["model"] = _sendModel;
             token.ThrowIfCancellationRequested();
             attempted = true;
             var receipt = await _tools!.CallAsync("send_message_to_thread", args, token);

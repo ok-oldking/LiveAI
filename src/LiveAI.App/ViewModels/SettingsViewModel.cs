@@ -58,6 +58,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _applyTimer.Tick += (_, _) => { _applyTimer.Stop(); _host.ApplySettings(); RefreshVoiceStatus(); };
         Load();
         _host.Store.Changed += SyncPromptSelection;
+        _host.ChatChanged += TrackBackend;
+        TrackBackend(_host.Chat);
     }
 
     private AppSettings S => _host.Settings;
@@ -96,7 +98,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _hotkeyAddScreenshot = "";
     [ObservableProperty] private bool _isElevated;
 
-    [ObservableProperty] private Choice? _defaultSite;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDesktopProvider))] private Choice? _defaultSite;
     [ObservableProperty] private bool _browserHeadless;
     [ObservableProperty] private string _browsersFound = "";
 
@@ -150,7 +152,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadBrowsers();
         LoadPrompts();
         CaptureCursor = S.CaptureCursor;
-        UseLocalRecording = S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsDesktopProvider ? !S.DesktopDictation : S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         LoadSpeechModels();
         SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource) ?? SpeechSources[0];
@@ -294,6 +296,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.Store.Changed -= SyncPromptSelection;
+        _host.ChatChanged -= TrackBackend;
+        TrackBackend(null);
     }
 
     private void RefreshVoiceStatus()
@@ -327,6 +331,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.Language = value.Value);
         Instance.SetLanguage(value.Value);
         LoadPrompts();
+        RefreshDesktopStatus();
     }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
@@ -334,10 +339,26 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
     partial void OnHotkeyAddScreenshotChanged(string value) => Save(s => s.HotkeyAddScreenshot = value);
-    partial void OnDefaultSiteChanged(Choice? value) { if (value is not null) Save(s => s.DefaultProvider = value.Value); }
+    partial void OnDefaultSiteChanged(Choice? value)
+    {
+        if (value == null) return;
+        Save(s => s.DefaultProvider = value.Value);
+        var loading = _loading;
+        _loading = true;
+        UseLocalRecording = IsDesktopProvider ? !S.DesktopDictation : S.RecordingBackend == "sherpa";
+        UseWebRecording = !UseLocalRecording;
+        _loading = loading;
+        OnPropertyChanged(nameof(UseDesktopDictation));
+    }
     partial void OnBrowserHeadlessChanged(bool value) => Save(s => s.BrowserHeadless = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
-    partial void OnUseLocalRecordingChanged(bool value) => Save(s => s.RecordingBackend = value ? "sherpa" : "web");
+    partial void OnUseLocalRecordingChanged(bool value)
+    {
+        UseWebRecording = !value;
+        if (IsDesktopProvider) Save(s => s.DesktopDictation = !value);
+        else Save(s => s.RecordingBackend = value ? "sherpa" : "web");
+        OnPropertyChanged(nameof(UseDesktopDictation));
+    }
     partial void OnSpeechModelChanged(Choice? value)
     {
         if (value is null) return;

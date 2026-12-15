@@ -91,7 +91,7 @@ public partial class OverlayWindow : Window
             _vm.RefreshRecentChats();
         };
         vm.RecentChatsLoaded += BuildRecentMenu;
-        ModelMenu.Opening += (_, _) => { if (_vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
+        ModelMenu.Opening += (_, _) => { if (_vm.IsDesktopChat || _vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
         PositionChanged += (_, _) => _geometryTimer.Start();
         Resized += (_, _) =>
         {

@@ -163,17 +163,17 @@
             </Button>
           </StackPanel>
 
-          <Button Grid.Column="1" Classes="chip" Margin="6,0" HorizontalAlignment="Stretch" IsVisible="{Binding IsDesktopChat}"
-                  Command="{Binding AttachDesktopCommand}" IsEnabled="{Binding CanNavigate}"
-                  AutomationProperties.Name="{l:Tr 'Connect to the current desktop chat'}" ToolTip.Tip="{l:Tr 'Connect to the current desktop chat'}">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-              <PathIcon Data="{StaticResource IconRefresh}" Width="12" Height="12" />
-              <TextBlock Grid.Column="1" Text="{Binding ModelLabel}" TextTrimming="CharacterEllipsis" />
-            </Grid>
-          </Button>
-          <Grid Grid.Column="1" IsVisible="{Binding !IsDesktopChat}" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="6,0" MaxWidth="350"
-                HorizontalAlignment="Left" VerticalAlignment="Center">
-            <ComboBox x:Name="PromptPicker" Classes="chip" MinWidth="0" HorizontalAlignment="Stretch"
+          <Grid Grid.Column="1" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="6,0" MaxWidth="420"
+                HorizontalAlignment="Stretch" VerticalAlignment="Center">
+            <Button Classes="chip" HorizontalAlignment="Stretch" IsVisible="{Binding IsDesktopChat}"
+                    Command="{Binding AttachDesktopCommand}" IsEnabled="{Binding CanNavigate}"
+                    AutomationProperties.Name="{l:Tr 'Connect to the current desktop chat'}" ToolTip.Tip="{l:Tr 'Connect to the current desktop chat'}">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <PathIcon Data="{StaticResource IconRefresh}" Width="12" Height="12" />
+                <TextBlock Grid.Column="1" Text="{Binding DesktopTitle}" TextTrimming="CharacterEllipsis" />
+              </Grid>
+            </Button>
+            <ComboBox x:Name="PromptPicker" IsVisible="{Binding !IsDesktopChat}" Classes="chip" MinWidth="0" HorizontalAlignment="Stretch"
                       AutomationProperties.Name="{l:Tr 'Opening prompt'}" ToolTip.Tip="{l:Tr 'Choose the prompt for the next chat'}"
                       ItemsSource="{Binding PromptChoices}" SelectedItem="{Binding SelectedPrompt}">
               <ComboBox.SelectionBoxItemTemplate>
@@ -187,7 +187,7 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
-            <Button Grid.Column="1" x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}"
+            <Button Grid.Column="1" x:Name="ModelButton" IsEnabled="{Binding CanNavigate}" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}"
                     IsVisible="{Binding HasModelPicker}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                 <PathIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
@@ -239,7 +239,7 @@
         <!-- Full view: the conversation. -->
         <Panel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}" Height="{Binding ReplyHeight}">
           <StackPanel Spacing="8" IsVisible="{Binding !HasConversation}" Margin="2,4,2,6">
-            <TextBlock Text="{l:Tr 'Type or use local dictation. Use Recent chats to choose a desktop project or chat.'}" TextWrapping="Wrap" IsVisible="{Binding IsDesktopChat}" />
+            <TextBlock Text="{l:Tr 'Use Recent chats to choose a project or chat. Open it in Codex Desktop to change models or dictate.'}" TextWrapping="Wrap" IsVisible="{Binding IsDesktopChat}" />
             <StackPanel Spacing="8" IsVisible="{Binding !IsDesktopChat}">
               <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}" />
               <WrapPanel Orientation="Horizontal">

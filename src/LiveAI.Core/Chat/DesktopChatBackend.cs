@@ -4,7 +4,7 @@ using LiveAI.Core.Diagnostics;
 namespace LiveAI.Core.Chat;
 
 /// <summary>Attaches to the open desktop chat. No app launch, profile, prompt injection or CLI.</summary>
-public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend, IChatHistory
+public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : IChatBackend, IChatHistory, IModelPicker, IChatDictation
 {
     public const string Id = "codex-desktop";
     private const string Unavailable = "Open a chat in Codex Desktop and reconnect.";
@@ -30,8 +30,20 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
     public event Action<bool, string>? ResponseFinished;
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 
+    public sealed record ConnectionState(bool Connected, bool Connecting, string Detail);
+    public string? CurrentSessionId => _sessionId;
+    public ConnectionState Connection { get; private set; } = new(false, false, "");
+    public event Action? ConnectionStateChanged;
+    private void SetConnection(bool connected, bool connecting, string detail)
+    {
+        Connection = new(connected, connecting, detail);
+        ConnectionStateChanged?.Invoke();
+    }
+
     public string DisplayName(string providerId) => "Codex Desktop";
-    public Capability Capabilities(string providerId) => window is IDesktopImageUpload ? Capability.ImageUpload : Capability.None;
+    public Capability Capabilities(string providerId) =>
+        (window is IDesktopImageUpload ? Capability.ImageUpload : Capability.None) |
+        (window is IDesktopDictationWindow ? Capability.Dictation : Capability.None);
 
     public void Start()
     {
@@ -48,7 +60,12 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                 if (_shutdown.IsCancellationRequested) break;
                 try { await work(); }
                 catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { break; }
-                catch (Exception error) { OpeningFailed?.Invoke(ErrorText(error)); }
+                catch (Exception error)
+                {
+                    var message = ErrorText(error);
+                    if (_sessionId == null) SetConnection(false, false, message);
+                    OpeningFailed?.Invoke(message);
+                }
             }
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
@@ -81,6 +98,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
 
     private void Navigate(string? sessionId, RecentChat? chat)
     {
+        CancelRecording();
         RequestStopReply();
         _queue.Writer.TryWrite(async () =>
         {
@@ -109,6 +127,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
             _target = null;
             _selected = null;
             SessionChanged?.Invoke(null);
+            SetConnection(false, true, "Connecting to Codex Desktop…");
             ConnectionChanged?.Invoke(false);
             StatusChanged?.Invoke("Connecting to Codex Desktop…");
             var hosted = sessionId == null && await RefreshToolsAsync();
@@ -145,9 +164,11 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
         _selected = chat;
         _sessionId = Guid.NewGuid().ToString("N");
         var label = chat?.Label ?? page?.Label ?? ChooseChat;
+        SetConnection(true, false, label);
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
         SessionChanged?.Invoke(new ChatSession(_sessionId, Id, history, label));
+        PublishCurrentModel(page);
     }
 
     public void RequestRecentChats(string sessionId) => _queue.Writer.TryWrite(async () =>
@@ -173,7 +194,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
     {
         lock (_gate)
         {
-            if (_turn != null)
+            if (_turn != null || _recording != null)
             {
                 SendFinished?.Invoke(false, request.Text, Busy);
                 return;
@@ -322,7 +343,9 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                     ResponseChanged?.Invoke("", last);
                 }
                 if (page.Stop != null || !page.ReplyComplete) continue;
-                StatusChanged?.Invoke(_selected?.Label ?? page.Label);
+                var label = _selected?.Label ?? page.Label;
+                SetConnection(true, false, label);
+                StatusChanged?.Invoke(label);
                 ResponseFinished?.Invoke(true, "");
                 return;
             }
@@ -350,6 +373,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
 
     public async ValueTask DisposeAsync()
     {
+        CancelRecording();
         _shutdown.Cancel();
         _queue.Writer.TryComplete();
         if (_worker != null) await _worker;
