@@ -65,6 +65,21 @@ public sealed partial class OverlayViewModel : ObservableObject
         _autoHide = host.Settings.AutoHide;
         RefreshPrompts();
         WireChat(host.Chat);
+        host.ChatChanged += chat =>
+        {
+            if (IsDictating)
+            {
+                if (_startCancel != null) _startCancel.Cancel();
+                else if (_localDictation && _dictationTabId != null) CancelListening(_dictationTabId);
+                ResetDictation();
+            }
+            IsConnected = false;
+            OnChatSessionChanged(null);
+            OnPropertyChanged(nameof(IsDesktopChat));
+            OnPropertyChanged(nameof(HasModelPicker));
+            WireChat(chat);
+            SetStatus(T(ConnectingStatus));
+        };
         WireVoice();
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
         host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
@@ -81,6 +96,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
     }
 
+    public bool IsDesktopChat => _host.Chat is DesktopChatBackend;
+    public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
+    public bool CanNavigate => !IsDictating && !(IsDesktopChat && IsReplyPending);
+    private string ConnectingStatus => IsDesktopChat ? "Connecting to Codex Desktop…" : "Connecting to the browser…";
     private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
     private AppSettings Settings => _host.Settings;
 
@@ -183,7 +202,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _elevationTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
-        SetStatus(T("Connecting to the browser…"));
+        SetStatus(T(ConnectingStatus));
     }
 
     private void RefreshLocalizedText()
@@ -225,19 +244,31 @@ public sealed partial class OverlayViewModel : ObservableObject
             : "idle";
     }
 
-    partial void OnIsReplyPendingChanged(bool value) => UpdatePet();
+    partial void OnIsReplyPendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanNavigate));
+        UpdatePet();
+    }
     partial void OnIsReadingChanged(bool value) => UpdatePet();
-    partial void OnDictationChanged(DictationPhase value) => UpdatePet();
+    partial void OnDictationChanged(DictationPhase value)
+    {
+        OnPropertyChanged(nameof(CanNavigate));
+        UpdatePet();
+    }
 
     // ------------------------------------------------------------------
     // Chat events
 
     private void WireChat(IChatBackend chat)
     {
-        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        void Post(Action action) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(_host.Chat, chat)) action();
+        });
         chat.StatusChanged += message => Post(() =>
         {
             BrowserStatus = T(message);
+            if (IsDesktopChat && IsConnected) ModelLabel = message;
             if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
         });
         chat.ConnectionChanged += connected => Post(() => IsConnected = connected);
@@ -247,13 +278,21 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (id == Session?.Id) RecentChatsLoaded?.Invoke(chats, error);
         });
         chat.OpeningFailed += message => Post(() => ShowError(message));
-        chat.SendFinished += (success, _, message) => Post(() => OnSendFinished(success, message));
+        chat.SendFinished += (success, text, message) => Post(() =>
+        {
+            if (!success && IsDesktopChat && ComposerText.Length == 0) ComposerText = text;
+            OnSendFinished(success, message);
+        });
         chat.ResponseChanged += (activity, text) => Post(() =>
         {
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
         });
-        chat.ResponseFinished += (success, message) => Post(() => OnResponseFinished(success, message));
+        chat.ResponseFinished += (success, message) => Post(() =>
+        {
+            if (success && chat is not IWebChatFeatures && _host.UsesLocalVoice) _host.Voice.Update(ReplyText, true);
+            OnResponseFinished(success, message);
+        });
         if (chat is IWebChatFeatures web) WireWebFeatures(web);
         if (chat is not IModelPicker picker) return;
         picker.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
@@ -265,7 +304,10 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void WireWebFeatures(IWebChatFeatures web)
     {
-        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        void Post(Action action) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(_host.Chat, web)) action();
+        });
         web.ResponseHtmlChanged += (html, links) => Post(() =>
         {
             ReplyHtml = html;
@@ -275,8 +317,8 @@ public sealed partial class OverlayViewModel : ObservableObject
                 foreach (var link in links) Links.Add(link);
             }
         });
-        web.LocalVoiceUpdated += (text, final) => _host.Voice.Update(text, final);
-        web.LocalVoiceAnnouncement += message => _host.Voice.Announce(T(message));
+        web.LocalVoiceUpdated += (text, final) => Post(() => _host.Voice.Update(text, final));
+        web.LocalVoiceAnnouncement += message => Post(() => _host.Voice.Announce(T(message)));
         web.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
         web.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
         web.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
@@ -299,18 +341,19 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void OnChatSessionChanged(ChatSession? session)
     {
         Session = session;
+        OnPropertyChanged(nameof(HasModelPicker));
         if (session is null)
         {
             StopPlayback(announce: false);
             ForgetAddedScreenshots(clearInBrowser: false);
             ClearConversation();
             ModelState = ModelPickerState.Empty;
-            ModelLabel = "";
+            ModelLabel = IsDesktopChat ? "Codex Desktop" : "";
             SetStatus("");
             return;
         }
         SetStatus("");
-        ModelLabel = _host.Chat.DisplayName(session.ProviderId);
+        ModelLabel = session.Label ?? _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -408,7 +451,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void NewChat() => _host.OpenChat(Session?.ProviderId ?? Settings.DefaultProvider);
+    private Task NewChatAsync() => _host.OpenChatAsync(Session?.ProviderId ??
+        (IsDesktopChat ? DesktopChatBackend.Id : ChatProviders.DefaultId));
+
+    [RelayCommand]
+    private void AttachDesktop() => _host.Chat.RequestReconnect();
 
     /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
     public event Action? HistoryChanged;
@@ -575,7 +622,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
         _includeScreenshot = includeScreenshot;
-        if (includeScreenshot) SelectWholeScreenIfNone();
+        if (includeScreenshot && !IsDesktopChat) SelectWholeScreenIfNone();
         _dictationHeld = true;
         _clickDictation = false;
         _pressedAt = DateTime.UtcNow - initialHeld;
@@ -847,6 +894,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
         byte[]? attachedPicture = null)
     {
+        if (IsDesktopChat && IsReplyPending) { ShowError("Finish the current desktop reply first."); return; }
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0) return;
@@ -868,7 +916,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
 
-        if (Session != tab) return;
+        if (Session != tab || (IsDesktopChat && IsReplyPending)) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);
@@ -966,6 +1014,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsConnected = true;
         BrowserStatus = "Demo";
         Session = new ChatSession("demo-1", "chatgpt");
+        OnPropertyChanged(nameof(HasModelPicker));
         ModelLabel = "GPT-5 · Thinking";
         Prompt = "How do I beat this boss? It keeps one-shotting me in the second phase.";
         ReplyHtml = "<p>In phase two the boss telegraphs its <strong>one-shot slam</strong> by raising both arms for about a second.</p>"

@@ -208,10 +208,10 @@
               <StackPanel Spacing="12">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Chat site'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'LiveAI starts a new chat here at launch.'}" TextWrapping="Wrap" />
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Chat provider'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'At launch, open a new browser chat or connect to the active desktop chat.'}" TextWrapping="Wrap" />
                   </StackPanel>
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Chat site'}" Grid.Column="1" Width="200" ItemsSource="{Binding Sites}" SelectedItem="{Binding DefaultSite}" VerticalAlignment="Center" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Chat provider'}" Grid.Column="1" Width="200" ItemsSource="{Binding Sites}" SelectedItem="{Binding DefaultSite}" VerticalAlignment="Center" />
                 </Grid>
                 <Separator />
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Signing in'}" />
@@ -220,7 +220,7 @@
                   <Button Command="{Binding ShowBrowserCommand}" Margin="0,0,8,8">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                       <PathIcon Data="{StaticResource IconBrowser}" Width="14" Height="14" />
-                      <TextBlock Text="{l:Tr 'Show the browser'}" />
+                      <TextBlock Text="{l:Tr 'Show chat window'}" />
                     </StackPanel>
                   </Button>
                   <Button Command="{Binding OpenSiteCommand}" CommandParameter="chatgpt" Content="{l:Tr 'Open ChatGPT'}" Margin="0,0,8,8" />
@@ -232,6 +232,16 @@
                     </StackPanel>
                   </Button>
                 </WrapPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="cardTitle" Text="Codex Desktop" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Open ChatGPT or Codex in the Windows desktop app, then connect to the current chat. Expand projects in its sidebar to choose their chats from Recent chats.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Use typed text or local dictation. Desktop chats keep their own model and permissions. Screenshots and automatic opening prompts are off.'}" />
+                <Button Command="{Binding OpenSiteCommand}" CommandParameter="codex-desktop" Content="{l:Tr 'Connect to Codex Desktop'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">

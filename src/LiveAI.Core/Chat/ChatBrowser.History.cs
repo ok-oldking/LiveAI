@@ -76,7 +76,7 @@ public sealed partial class ChatBrowser
     public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(async () =>
     {
         if (FindPage(sessionId) is { } page)
-            await OpenRecentChatAsync(page, ProviderFor(page), chat.Url);
+            await OpenRecentChatAsync(page, ProviderFor(page), chat.Target);
     });
 
     internal async Task OpenRecentChatAsync(IPage page, IChatProvider provider, string url)

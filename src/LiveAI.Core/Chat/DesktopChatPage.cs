@@ -1,0 +1,140 @@
+namespace LiveAI.Core.Chat;
+
+/// <summary>Controls in accessibility tree order. Id identifies a live control, never a screen coordinate.</summary>
+public sealed record DesktopControl(string Id, string Role, string Name, bool Enabled = true, bool Current = false);
+
+public interface IDesktopChatWindow
+{
+    IReadOnlyList<DesktopControl> Read();
+    string Draft(string editorId);
+    void SetDraft(string editorId, string text);
+    void Invoke(string buttonId);
+    void Show();
+}
+
+internal sealed class DesktopChatPage
+{
+    public required string Editor { get; init; }
+    public required string Title { get; init; }
+    public required string Mode { get; init; }
+    public string? NewChat { get; init; }
+    public string? Send { get; init; }
+    public string? Stop { get; init; }
+    public bool NeedsInput { get; init; }
+    public bool HasAttachments { get; init; }
+    public List<RecentChat> Chats { get; } = [];
+    public List<ChatMessage> Messages { get; } = [];
+    public string? LastUserId { get; private set; }
+    public bool ReplyComplete { get; private set; }
+    public string Label => Title.Length == 0 ? Mode : $"{Mode} · {Title}";
+
+    public static DesktopChatPage? Parse(IReadOnlyList<DesktopControl> tree)
+    {
+        var nodes = tree.ToList();
+        int main = nodes.FindIndex(n => n.Role == "main");
+        if (main < 0) return null;
+        int firstEditor = nodes.FindIndex(main, n => n.Role == "composer");
+        if (firstEditor < 0) return null;
+        // A clarification or approval may have its own input and Send button.
+        // Keep navigation available but never automate an answer to that input.
+        int editor = nodes.FindLastIndex(n => n.Role == "composer");
+
+        var sidebar = nodes.TakeWhile(n => n.Role != "banner" && n.Role != "main").ToList();
+        var actions = nodes.Skip(editor + 1).Where(n => n.Role == "button" && n.Enabled).ToList();
+        var body = nodes.GetRange(main, firstEditor - main);
+        var title = nodes.FirstOrDefault(n => n.Role == "document")?.Name ?? "";
+        // The utility bar moves below the editor as soon as text is entered.
+        var project = nodes.Skip(main).LastOrDefault(n => n.Role == "button" &&
+            (n.Name.StartsWith("Change project: ") || n.Name.StartsWith("更改项目")))?.Name;
+        var codex = actions.Any(n => n.Name is "Change permissions" or "更改权限")
+            || nodes[editor].Name is "Work with Codex" or "与 Codex 协作";
+        var page = new DesktopChatPage
+        {
+            Editor = nodes[editor].Id,
+            NeedsInput = editor != firstEditor,
+            Mode = codex ? "Codex" : "ChatGPT",
+            Title = project?.Replace("Change project: ", "") ?? (title is "ChatGPT" or "Codex" ? "" : title),
+            NewChat = sidebar.FirstOrDefault(n => n.Role == "button" && n.Name is "New chat" or "新聊天" or "新建聊天")?.Id,
+            Send = actions.FirstOrDefault(n => n.Name is "Send" or "Send message" or "Send prompt" or "发送" or "发送消息")?.Id,
+            Stop = actions.FirstOrDefault(n => n.Name is "Stop" or "Stop generating" or "Stop response" or "停止" or "停止生成" or "停止回复")?.Id,
+            HasAttachments = nodes.Skip(main).Any(n => n.Role == "button" &&
+                (n.Name.StartsWith("Remove attachment") || n.Name.StartsWith("Remove file") ||
+                 n.Name.StartsWith("移除附件") || n.Name.StartsWith("移除文件")))
+        };
+        page.ReadSidebar(sidebar);
+        page.ReadMessages(body);
+        return page;
+    }
+
+    private static readonly string[] ProjectActions = ["New chat in ", "New local chat in ", "Start new chat in "];
+
+    private void ReadSidebar(List<DesktopControl> nodes)
+    {
+        string section = "";
+        // Project rows have their own New chat button. Nested thread rows have
+        // Pin/Archive actions. Never invoke a row's menu or destructive controls.
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var n = nodes[i];
+            if (n.Role == "list")
+            {
+                section = n.Name.StartsWith("Chats in ") ? n.Name[9..] : n.Name;
+                continue;
+            }
+            if (n.Role != "button" || !n.Enabled) continue;
+            var prefix = ProjectActions.FirstOrDefault(p => n.Name.StartsWith(p, StringComparison.Ordinal));
+            if (prefix != null || (n.Name.StartsWith("在") && n.Name.EndsWith("新聊天")))
+            {
+                var project = prefix == null ? "" : n.Name[prefix.Length..];
+                Chats.Add(new RecentChat(n.Name, n.Id, [], false, project, StartsChat: true));
+                continue;
+            }
+            int next = i + 1;
+            while (next < nodes.Count && nodes[next].Role is "status" or "description") next++;
+            if (next >= nodes.Count || nodes[next].Role != "button" ||
+                nodes[next].Name is not ("Pin chat" or "Unpin chat" or "置顶聊天" or "取消置顶聊天")) continue;
+            Chats.Add(new RecentChat(n.Name, n.Id, [], n.Current, section));
+        }
+    }
+
+    private void ReadMessages(List<DesktopControl> body)
+    {
+        string? role = null;
+        var lines = new List<string>();
+        void Finish()
+        {
+            if (role != null && lines.Count > 0)
+                Messages.Add(new ChatMessage(role, string.Join("\n", lines)));
+            lines.Clear();
+            role = null;
+        }
+        foreach (var node in body)
+        {
+            var name = node.Name.Trim();
+            if (node.Role == "heading" && name is "You said:" or "你说：" or "你说:" or "您说：")
+            {
+                Finish();
+                LastUserId = node.Id;
+                ReplyComplete = false;
+                role = "user";
+            }
+            else if (node.Role == "heading" && name is "ChatGPT said:" or "Codex said:" or "ChatGPT 说：" or "ChatGPT 说:" or "Codex 说：")
+            {
+                Finish();
+                ReplyComplete = false;
+                role = "assistant";
+            }
+            else if (role == "assistant" && node.Role == "button" && name is "Copy" or "复制")
+            {
+                Finish();
+                ReplyComplete = true;
+            }
+            else if (role == "user" && node.Role == "button" && name is "Copy message" or "复制消息")
+                Finish();
+            else if (role != null && node.Role is "description" or "heading" && name.Length > 0 &&
+                     name is not ("Latest response" or "最新回复"))
+                lines.Add(name);
+        }
+        Finish();
+    }
+}

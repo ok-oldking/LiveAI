@@ -18,7 +18,7 @@ public sealed class AppHost : IAsyncDisposable
         Platform = platform;
         Store = store;
         Localizer.Instance.SetLanguage(Settings.Language);
-        Chat = CreateBackend();
+        Chat = CreateBackend(Settings.DefaultProvider);
         SpeechServer = new AudioCppSpeechServer { ServerStarted = platform.Desktop.EndWithApp };
         SpeechServer.Configure(CreateAudioSettings());
         Voice = new LocalVoice(SpeechServer, platform.Audio);
@@ -31,7 +31,7 @@ public sealed class AppHost : IAsyncDisposable
     public LocalDictation Dictation { get; }
 
     /// <summary>Whether speech is recognized on this PC rather than by the chat site.</summary>
-    public bool UsesLocalRecording => Settings.RecordingBackend == "sherpa";
+    public bool UsesLocalRecording => Chat is not IWebChatFeatures || Settings.RecordingBackend == "sherpa";
 
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
     public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0
@@ -50,10 +50,17 @@ public sealed class AppHost : IAsyncDisposable
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
     public AppSettings Settings => Store.Settings;
-    public IChatBackend Chat { get; }
+    public IChatBackend Chat { get; private set; }
+    public event Action<IChatBackend>? ChatChanged;
+    private readonly SemaphoreSlim _switch = new(1);
+    private bool _closing;
 
-    private IChatBackend CreateBackend() =>
-        new ChatBrowser(CreateBrowserOptions()) { UsesLocalVoice = _ => UsesLocalVoice };
+    private IChatBackend CreateBackend(string providerId) => providerId switch
+    {
+        DesktopChatBackend.Id => new DesktopChatBackend(Platform.CreateDesktopChat()),
+        _ => new ChatBrowser(CreateBrowserOptions() with { DefaultProviderId = providerId })
+            { UsesLocalVoice = _ => UsesLocalVoice }
+    };
 
     public void RefreshChatSettings()
     {
@@ -81,11 +88,28 @@ public sealed class AppHost : IAsyncDisposable
             OpeningPromptName: prompt.Name);
     }
 
-    public void OpenChat(string providerId)
+    public async Task OpenChatAsync(string providerId, bool attach = false)
     {
-        // Use the latest edits even if the Settings window's apply timer has not fired.
-        RefreshChatSettings();
-        Chat.OpenChat(providerId);
+        await _switch.WaitAsync();
+        try
+        {
+            if (_closing) return;
+            if ((providerId == DesktopChatBackend.Id) != (Chat is DesktopChatBackend))
+            {
+                var previous = Chat;
+                Chat = CreateBackend(providerId);
+                ChatChanged?.Invoke(Chat);
+                await previous.DisposeAsync();
+                if (_closing) return;
+                Chat.Start();
+                PreloadSpeech();
+                return;
+            }
+            RefreshChatSettings();
+            if (attach && Chat is DesktopChatBackend) Chat.RequestReconnect();
+            else Chat.OpenChat(providerId);
+        }
+        finally { _switch.Release(); }
     }
 
     public AudioCppSettings CreateAudioSettings() => new(Settings.AudiocppInstallation, Settings.AudiocppModelPath,
@@ -111,11 +135,14 @@ public sealed class AppHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _closing = true;
+        await _switch.WaitAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
         _speechRecognizer.Dispose();
         SpeechServer.Dispose();
         Store.SaveNow();
-        await Chat.DisposeAsync();
+        try { await Chat.DisposeAsync(); }
+        finally { _switch.Release(); }
     }
 }

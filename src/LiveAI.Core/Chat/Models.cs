@@ -59,6 +59,8 @@ public sealed record ResponseSnapshot(
 }
 
 /// <summary>A fresh session identifier prevents queued work reaching a different conversation.</summary>
-public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null);
+public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null);
 
-public sealed record RecentChat(string Title, string Url, IReadOnlyList<string> PromptNames, bool IsCurrent);
+/// <summary>The target is a site URL or a transient desktop accessibility identifier.</summary>
+public sealed record RecentChat(string Title, string Target, IReadOnlyList<string> PromptNames,
+    bool IsCurrent, string? Project = null, bool StartsChat = false);

@@ -418,6 +418,7 @@ public partial class OverlayWindow : Window
             return;
         }
         _recentItems.Add(new MenuItem { Header = T("Recent chats"), IsEnabled = false });
+        var projects = new Dictionary<string, MenuItem>();
         foreach (var chat in chats)
         {
             var label = new StackPanel { MaxWidth = 310, Spacing = 2 };
@@ -431,7 +432,17 @@ public partial class OverlayWindow : Window
             var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
             ToolTip.SetTip(item, chat.Title);
             item.Click += (_, _) => _vm.OpenRecentChat(chat);
-            _recentItems.Add(item);
+            if (string.IsNullOrEmpty(chat.Project)) _recentItems.Add(item);
+            else
+            {
+                if (!projects.TryGetValue(chat.Project, out var parent))
+                {
+                    parent = new MenuItem { Header = chat.Project };
+                    projects.Add(chat.Project, parent);
+                    _recentItems.Add(parent);
+                }
+                parent.Items.Add(item);
+            }
         }
     }
 

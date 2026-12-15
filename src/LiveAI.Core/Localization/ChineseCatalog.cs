@@ -5,6 +5,29 @@ public static class ChineseCatalog
 {
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
+        // Desktop chat
+        ["Respond to the pending question in Codex Desktop."] = "请在 Codex 桌面版中回答待处理的问题。",
+        ["Chat provider"] = "对话服务",
+        ["At launch, open a new browser chat or connect to the active desktop chat."] = "启动时，在浏览器中新建对话或连接桌面应用中的当前对话。",
+        ["Show chat window"] = "显示对话窗口",
+        ["Connect to Codex Desktop"] = "连接 Codex 桌面版",
+        ["Connect to the current desktop chat"] = "连接桌面应用中的当前对话",
+        ["Start a new chat"] = "开始新对话",
+        ["Open ChatGPT or Codex in the Windows desktop app, then connect to the current chat. Expand projects in its sidebar to choose their chats from Recent chats."] =
+            "在 Windows 桌面应用中打开 ChatGPT 或 Codex，然后连接当前对话。在应用侧边栏中展开项目，即可从“最近的对话”中选择项目对话。",
+        ["Use typed text or local dictation. Desktop chats keep their own model and permissions. Screenshots and automatic opening prompts are off."] =
+            "可键入文字或使用本地语音识别。沿用桌面应用的模型和权限，不发送截图或开场提示词。",
+        ["Type or use local dictation. Use Recent chats to choose a desktop project or chat."] =
+            "可键入文字或使用本地语音识别。在“最近的对话”中选择桌面项目或对话。",
+        ["Open a chat in Codex Desktop and reconnect."] = "请在 Codex 桌面版中打开对话并重新连接。",
+        ["The desktop chat changed. Reconnect before sending."] = "桌面对话已切换，发送前请重新连接。",
+        ["Finish the current desktop reply first."] = "请等待桌面应用完成当前回复。",
+        ["Clear the desktop draft and attachments before sending."] = "请先清空桌面应用中的草稿和附件。",
+        ["Expand the desktop sidebar and try again."] = "请展开桌面应用侧边栏并重试。",
+        ["Connecting to Codex Desktop…"] = "正在连接 Codex 桌面版…",
+        ["Check the draft in Codex Desktop. LiveAI could not send it."] = "发送失败，请检查 Codex 桌面版中的草稿。",
+        ["The desktop reply timed out."] = "等待桌面应用回复超时。",
+
         // Overlay
         ["Model"] = "模型",
         ["Thinking"] = "思考",

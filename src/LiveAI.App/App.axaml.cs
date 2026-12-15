@@ -98,7 +98,7 @@ public partial class App : Application
         }
         Add("Show LiveAI", ShowOverlay);
         Add("Settings", () => OpenSettings());
-        Add("Show the browser", () => _host?.Chat.Show());
+        Add("Show chat window", () => _host?.Chat.Show());
         menu.Items.Add(new NativeMenuItemSeparator());
         Add("Exit", Exit);
         _tray.Menu = menu;

@@ -21,7 +21,7 @@ ChatGPT or Gemini once, and you are set. Settings from the Python app
 sign-ins, are imported automatically on first start (close Live GPT first so its browser profile
 is not in use).
 
-LiveAI starts a fresh chat on the configured site at launch. After sign-in, it sends the
+In browser mode, LiveAI starts a fresh chat on the configured site at launch. After sign-in, it sends the
 selected opening prompt as a separate message without a screenshot. Your questions stay
 in that conversation until you start or select another chat, open a site, or reconnect the browser.
 The opening exchange stays in the browser and is never read aloud by LiveAI.
@@ -47,9 +47,37 @@ beside `config.json`. If there's no local record, LiveAI can only check messages
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
 
+### Use Codex Desktop on Windows
+
+1. Open the signed-in ChatGPT desktop app. Choose **ChatGPT** for a cloud project or
+   **Codex** for a local workspace, then open the chat you want to use.
+2. In LiveAI, open **Settings → Chat and browser → Connect to Codex Desktop**.
+   Set **Chat provider** to **Codex Desktop** to reconnect at the next launch.
+3. Check the mode and chat shown in the overlay before sending. Type a message or use
+   local dictation with a model installed in **Recording**. Both talk shortcuts send text
+   only. Local audio.cpp playback is available when configured.
+4. Open **Recent chats** to see the chats and project actions visible in the desktop
+   sidebar. Expand a project there first. To start a conversation inside a project,
+   choose its new chat action in that menu. The main **New chat** button uses the
+   desktop app's general new chat action. If you navigate in the desktop app yourself,
+   click the refresh icon beside the overlay's chat title to attach to it again.
+
+LiveAI uses Windows accessibility controls in the open desktop window. It does not
+start a CLI, copy account credentials or store a separate memory database. The selected
+chat uses the desktop app's project context, model, permissions and existing memory
+settings. A local Codex chat can perform actions with its configured permissions.
+Review any approval requests in the desktop app.
+
+Keep the window open, the sidebar visible for navigation and the composer empty.
+LiveAI checks the target again before sending. If the window changes, check the
+desktop draft and reconnect. Only the text exposed by the desktop app is available.
+This integration was tested with English desktop controls and Chinese chat titles.
+Desktop UI updates and other display languages can affect detection. Screenshots,
+automatic opening prompts and website speech controls are available in browser mode.
+
 ## Building
 
-Requires the .NET 10 SDK and Chrome or Edge.
+Requires the .NET 10 SDK. Browser mode uses Chrome or Edge.
 
 ```powershell
 dotnet build LiveAI.slnx
@@ -141,7 +169,7 @@ that key's daily downloads.
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
-    Chat/                   ChatGPT and Gemini drivers (Playwright), ChatBrowser worker, page scripts
+    Chat/                   IChatBackend, browser providers, desktop chat worker and control parsing
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  audio.cpp server, streaming LocalVoice, sentence splitting, TTS text cleanup
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
@@ -154,10 +182,15 @@ tests/LiveAI.Tests          xunit tests for Core
 assets/pets                 Bundled pets, copied next to the executable
 ```
 
+**Chat backends.** The overlay sends a `ChatRequest` to the active `IChatBackend`.
+History, model selection and web composer features are optional interfaces.
+`DesktopChatBackend` serializes operations on `IDesktopChatWindow`. The Windows
+implementation uses UI Automation and Microsoft Active Accessibility.
+
 **Threads.** `ChatBrowser` runs every page operation on one worker loop and reports back through
 events; the view models post them to the UI thread. Hotkeys are polled on their own thread.
 
-**Platform layer.** Everything OS-specific sits behind four interfaces in
+**Platform layer.** Everything OS-specific sits behind interfaces in
 `LiveAI.Core/Platform`, bundled as `PlatformServices`:
 
 | Interface | Windows implementation |
@@ -165,11 +198,13 @@ events; the view models post them to the UI thread. Hotkeys are polled on their 
 | `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; add-screenshot fires on a lone tap |
 | `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
 | `IAudioOutput` | WASAPI through NAudio |
+| `IMicrophone` | Local microphone input for sherpa-onnx |
+| `IDesktopChatWindow` | Desktop chat accessibility tree and actions |
 | `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Chrome/Edge discovery, Run key |
 
 ### Adding macOS or Linux
 
-1. Add `src/LiveAI.Platform.MacOS` (or `.Linux`) implementing the four interfaces. Likely choices:
+1. Add `src/LiveAI.Platform.MacOS` (or `.Linux`) implementing the platform interfaces. Likely choices:
    - Hotkeys: `CGEventSourceKeyState` on macOS, or evdev / X11 on Linux.
    - Screen capture: ScreenCaptureKit on macOS, or PipeWire / X11 on Linux.
    - Audio output: CoreAudio, or PulseAudio through a cross-platform library.
@@ -182,8 +217,6 @@ and `AudioCppInstallation` already looks for `audiocpp_server` without `.exe`.
 
 ## Not ported yet
 
-- Local speech recognition (the Python app's sherpa-onnx option). Voice input uses the chat
-  site's own dictation, so a saved `recording_backend: sherpa` falls back to it.
 - HDR tone mapping of screenshots (the Python app used Desktop Duplication on HDR monitors).
   GDI capture clips HDR highlights.
 - Pet downloads from the web; add pets by copying them into the pets folder instead.

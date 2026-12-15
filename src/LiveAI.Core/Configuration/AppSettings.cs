@@ -96,7 +96,7 @@ public sealed class AppSettings
         if (SttLanguage is not ("auto" or "zh" or "en")) SttLanguage = "auto";
         SttInputDevice ??= "";
         if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
-        if (DefaultProvider is not ("chatgpt" or "gemini")) DefaultProvider = d.DefaultProvider;
+        if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.DesktopChatBackend.Id)) DefaultProvider = d.DefaultProvider;
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();

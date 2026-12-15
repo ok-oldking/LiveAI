@@ -64,7 +64,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
-    public IReadOnlyList<Choice> Sites { get; } = [new("chatgpt", "ChatGPT"), new("gemini", "Gemini")];
+    public IReadOnlyList<Choice> Sites { get; } = [new("chatgpt", "ChatGPT"), new("gemini", "Gemini"), new(Core.Chat.DesktopChatBackend.Id, "Codex Desktop")];
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
@@ -381,7 +381,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand] private void ShowBrowser() => _host.Chat.Show();
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
-    [RelayCommand] private void OpenSite(string providerId) => _host.OpenChat(providerId);
+    [RelayCommand] private Task OpenSiteAsync(string providerId) => _host.OpenChatAsync(providerId, attach: true);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
 

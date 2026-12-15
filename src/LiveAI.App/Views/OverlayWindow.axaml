@@ -150,12 +150,12 @@
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,4,0"
                      ToolTip.Tip="{Binding BrowserStatus}" />
             <Button x:Name="RecentButton" Classes="icon" ToolTip.Tip="{l:Tr 'Recent chats'}"
-                    AutomationProperties.Name="{l:Tr 'Recent chats'}" IsEnabled="{Binding !IsDictating}"
+                    AutomationProperties.Name="{l:Tr 'Recent chats'}" IsEnabled="{Binding CanNavigate}"
                     IsVisible="{Binding Session, Converter={x:Static ObjectConverters.IsNotNull}}">
               <PathIcon Data="{StaticResource IconChat}" />
             </Button>
-            <Button Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding !IsDictating}" AutomationProperties.Name="{l:Tr 'New chat'}"
-                    ToolTip.Tip="{l:Tr 'Start a new chat with the selected prompt'}">
+            <Button Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding CanNavigate}" AutomationProperties.Name="{l:Tr 'New chat'}"
+                    ToolTip.Tip="{l:Tr 'Start a new chat'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <PathIcon Data="{StaticResource IconPlus}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
                 <TextBlock x:Name="NewChatLabel" Text="{l:Tr 'New chat'}" />
@@ -163,7 +163,15 @@
             </Button>
           </StackPanel>
 
-          <Grid Grid.Column="1" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="6,0" MaxWidth="350"
+          <Button Grid.Column="1" Classes="chip" Margin="6,0" HorizontalAlignment="Stretch" IsVisible="{Binding IsDesktopChat}"
+                  Command="{Binding AttachDesktopCommand}" IsEnabled="{Binding CanNavigate}"
+                  AutomationProperties.Name="{l:Tr 'Connect to the current desktop chat'}" ToolTip.Tip="{l:Tr 'Connect to the current desktop chat'}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+              <PathIcon Data="{StaticResource IconRefresh}" Width="12" Height="12" />
+              <TextBlock Grid.Column="1" Text="{Binding ModelLabel}" TextTrimming="CharacterEllipsis" />
+            </Grid>
+          </Button>
+          <Grid Grid.Column="1" IsVisible="{Binding !IsDesktopChat}" ColumnDefinitions="*,*" ColumnSpacing="6" Margin="6,0" MaxWidth="350"
                 HorizontalAlignment="Left" VerticalAlignment="Center">
             <ComboBox x:Name="PromptPicker" Classes="chip" MinWidth="0" HorizontalAlignment="Stretch"
                       AutomationProperties.Name="{l:Tr 'Opening prompt'}" ToolTip.Tip="{l:Tr 'Choose the prompt for the next chat'}"
@@ -180,7 +188,7 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <Button Grid.Column="1" x:Name="ModelButton" Classes="chip" ToolTip.Tip="{l:Tr 'Model'}"
-                    IsVisible="{Binding Session, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    IsVisible="{Binding HasModelPicker}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                 <PathIcon Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
                 <TextBlock Grid.Column="1" Text="{Binding ModelLabel, TargetNullValue=''}" TextTrimming="CharacterEllipsis" />
@@ -231,18 +239,21 @@
         <!-- Full view: the conversation. -->
         <Panel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}" Height="{Binding ReplyHeight}">
           <StackPanel Spacing="8" IsVisible="{Binding !HasConversation}" Margin="2,4,2,6">
-            <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}" />
-            <WrapPanel Orientation="Horizontal">
-              <TextBlock Classes="caption" Text="{l:Tr 'Hold'}" VerticalAlignment="Center" />
-              <Border Classes="keycap"><TextBlock x:Name="HoldKey" FontSize="11" /></Border>
-              <TextBlock Classes="caption" Text="{l:Tr 'and speak to send your words with a screenshot.'}" VerticalAlignment="Center" />
-            </WrapPanel>
-            <WrapPanel Orientation="Horizontal">
-              <Border Classes="keycap"><TextBlock x:Name="PlainKey" FontSize="11" /></Border>
-              <TextBlock Classes="caption" Text="{l:Tr 'talks without a screenshot;'}" VerticalAlignment="Center" />
-              <Border Classes="keycap"><TextBlock x:Name="AddKey" FontSize="11" /></Border>
-              <TextBlock Classes="caption" Text="{l:Tr 'adds one for later.'}" VerticalAlignment="Center" />
-            </WrapPanel>
+            <TextBlock Text="{l:Tr 'Type or use local dictation. Use Recent chats to choose a desktop project or chat.'}" TextWrapping="Wrap" IsVisible="{Binding IsDesktopChat}" />
+            <StackPanel Spacing="8" IsVisible="{Binding !IsDesktopChat}">
+              <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}" />
+              <WrapPanel Orientation="Horizontal">
+                <TextBlock Classes="caption" Text="{l:Tr 'Hold'}" VerticalAlignment="Center" />
+                <Border Classes="keycap"><TextBlock x:Name="HoldKey" FontSize="11" /></Border>
+                <TextBlock Classes="caption" Text="{l:Tr 'and speak to send your words with a screenshot.'}" VerticalAlignment="Center" />
+              </WrapPanel>
+              <WrapPanel Orientation="Horizontal">
+                <Border Classes="keycap"><TextBlock x:Name="PlainKey" FontSize="11" /></Border>
+                <TextBlock Classes="caption" Text="{l:Tr 'talks without a screenshot;'}" VerticalAlignment="Center" />
+                <Border Classes="keycap"><TextBlock x:Name="AddKey" FontSize="11" /></Border>
+                <TextBlock Classes="caption" Text="{l:Tr 'adds one for later.'}" VerticalAlignment="Center" />
+              </WrapPanel>
+            </StackPanel>
           </StackPanel>
 
           <Grid RowDefinitions="*" IsVisible="{Binding HasConversation}">
@@ -335,10 +346,10 @@
               </StackPanel>
             </Panel>
             <Button Grid.Column="2" Classes="icon" Width="34" Height="34" CornerRadius="17"
-                    Command="{Binding AddScreenshotCommand}" ToolTip.Tip="{l:Tr 'Add a screenshot of the selected source'}">
+                    IsVisible="{Binding !IsDesktopChat}" Command="{Binding AddScreenshotCommand}" ToolTip.Tip="{l:Tr 'Add a screenshot of the selected source'}">
               <PathIcon Data="{StaticResource IconCamera}" />
             </Button>
-            <ComboBox x:Name="SourcePicker" Grid.Column="3" Classes="chip" Margin="2,0,6,0" MaxWidth="170" MinWidth="0"
+            <ComboBox x:Name="SourcePicker" IsVisible="{Binding !IsDesktopChat}" Grid.Column="3" Classes="chip" Margin="2,0,6,0" MaxWidth="170" MinWidth="0"
                       ItemsSource="{Binding CaptureSources}" SelectedItem="{Binding SelectedCaptureSource}"
                       ToolTip.Tip="{l:Tr 'What to take screenshots of'}" VerticalAlignment="Center">
               <ComboBox.SelectionBoxItemTemplate>
