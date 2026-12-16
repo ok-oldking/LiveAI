@@ -1,0 +1,295 @@
+﻿using System.Collections.Concurrent;
+using System.Text.Json;
+using LiveAI.Core.Chat;
+
+namespace LiveAI.Tests;
+
+public class CodexAppServerTests
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
+    private const string Folder = @"E:\projects\example";
+
+    static CodexAppServerTests()
+    {
+        CodexAppServerBackend.PickupWait = TimeSpan.FromMilliseconds(150);
+        CodexAppServerBackend.PollInterval = TimeSpan.FromMilliseconds(20);
+    }
+
+    private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
+
+    /// <summary>Answers app-server requests from a handler and records every call.</summary>
+    private sealed class Server(Func<string, JsonElement, object?> handle) : ICodexAppServer
+    {
+        public readonly ConcurrentQueue<(string Method, JsonElement Params)> Calls = new();
+        public event Action<string, JsonElement>? Notified;
+        public void Notify(string method, object parameters) => Notified?.Invoke(method, Json(parameters));
+        public bool Called(string method) => Calls.Any(c => c.Method == method);
+
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
+        {
+            var data = Json(parameters);
+            Calls.Enqueue((method, data));
+            return Task.FromResult(Json(handle(method, data) ?? new { }));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private static object Thread(object[] turns) => new
+    {
+        id = "t1", name = "Example chat", preview = "", cwd = Folder, model = "gpt-test", turns
+    };
+
+    private static object Turn(string status, string user, string? clientId, params string[] replies) => new
+    {
+        id = Guid.NewGuid().ToString(), status,
+        completedAt = status == "inProgress" ? null : (long?)1_800_000_000,
+        items = new object[] { new { type = "userMessage", id = "u", clientId, content = new[] { new { type = "text", text = user } } } }
+            .Concat(replies.Select((text, i) => (object)new { type = "agentMessage", id = $"a{i}", text })).ToArray()
+    };
+
+    private static async Task<(CodexAppServerBackend Chat, ChatSession Session)> ConnectAsync(Server server)
+    {
+        var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server));
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
+        chat.Start();
+        return (chat, await opened.Task.WaitAsync(Timeout));
+    }
+
+    [Fact]
+    public void ReadsHistoryTitlesAndProjects()
+    {
+        var thread = Json(new
+        {
+            name = "", preview = "Fix the overlay\nand more", cwd = Folder,
+            turns = new[] { Turn("completed", "Hello", null, "Looking now.", "**Done**") }
+        });
+        var history = CodexThreads.History(thread);
+        Assert.Equal(["user", "assistant"], history.Select(m => m.Role));
+        Assert.Equal("Looking now.\n\n**Done**", history[1].Text);
+        Assert.Equal("Fix the overlay and more", CodexThreads.Title(thread));
+
+        var projects = CodexThreads.Projects([thread, Json(new { cwd = Folder.ToUpperInvariant() }), Json(new { cwd = @"D:\other\" })]);
+        Assert.Equal(["example", "other"], projects.Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task CodexDesktopRunsAQueuedMessage()
+    {
+        string? clientId = null;
+        var reads = 0;
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([]) } },
+            // While Codex Desktop runs the turn, app-server reports it as interrupted with no completion time.
+            "thread/read" => new { thread = Thread(clientId == null ? [] : ++reads < 4
+                ? [Running(Turn("interrupted", "Hi", clientId, "Working"))] : [Turn("completed", "Hi", clientId, "Done")]) },
+            "thread/queue/add" => Queued(clientId = data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = Array.Empty<object>() },
+            _ => null
+        });
+        var (chat, session) = await ConnectAsync(server);
+        Assert.Equal("Example chat", session.Title);
+        Assert.Equal("example", session.Project?.Name);
+
+        var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = "";
+        chat.SendFinished += (success, _, _) => sent.TrySetResult(success);
+        chat.ResponseChanged += (_, text) => reply = text;
+        chat.ResponseFinished += (success, _) => done.TrySetResult(success);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", [[1, 2, 3]]));
+
+        Assert.True(await sent.Task.WaitAsync(Timeout));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("Done", reply);
+        Assert.False(server.Called("thread/queue/start"));
+        var input = server.Calls.Single(c => c.Method == "thread/queue/add").Params.Prop("input").Items().ToList();
+        Assert.Equal(["text", "localImage"], input.Select(i => i.Str("type")));
+        await chat.DisposeAsync();
+    }
+
+    private static object Running(object turn)
+    {
+        var json = JsonSerializer.SerializeToNode(turn)!.AsObject();
+        json["completedAt"] = null;
+        return json;
+    }
+
+    private static object Queued(string clientId, JsonElement data) =>
+        new { queuedSubmission = new { id = "q1", clientUserMessageId = clientId, input = data.Prop("input") } };
+
+    [Fact]
+    public async Task RunsTheMessageWhenNoAppPicksItUp()
+    {
+        Server? server = null;
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    Task.Run(async () =>
+                    {
+                        await Task.Delay(30);
+                        server!.Notify("turn/started", new { threadId = "t1", turn = new { id = "turn1" } });
+                        server.Notify("item/agentMessage/delta", new { threadId = "t1", itemId = "a", delta = "Hel" });
+                        server.Notify("item/agentMessage/delta", new { threadId = "t1", itemId = "a", delta = "lo" });
+                        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
+                    });
+                    return new { };
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = "";
+        chat.ResponseChanged += (_, text) => reply = text;
+        chat.ResponseFinished += (success, _) => done.TrySetResult(success);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("Hello", reply);
+        Assert.True(server.Called("thread/resume"));
+        Assert.Equal("q1", server.Calls.Single(c => c.Method == "thread/queue/start").Params.Str("queuedSubmissionId"));
+        await chat.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task KeepsWaitingWhenCodexDesktopOwnsTheChat()
+    {
+        var started = 0;
+        string? clientId = null;
+        var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                // Codex Desktop picks the message up late, after LiveAI's resume was refused.
+                case "thread/read":
+                    return new { thread = Thread(clientId != null && Volatile.Read(ref started) > 0
+                        ? [Turn("completed", "Hi", clientId, "From Desktop")] : []) };
+                case "thread/queue/add": return Queued(clientId = data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/resume":
+                    Interlocked.Increment(ref started);
+                    throw new CodexAppServerException("thread t1 already has an active writer", refused: true);
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = "";
+        chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
+        chat.ResponseFinished += (success, _) => done.TrySetResult(success);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("From Desktop", reply);
+        Assert.Equal(1, started);
+        Assert.False(server.Called("thread/queue/start"));
+        await chat.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task WaitsBehindABusyChatAndWithdrawsOnStop()
+    {
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([]) } },
+            // Codex Desktop is still answering an earlier message.
+            "thread/read" => new { thread = Thread([Turn("inProgress", "Earlier", "other")]) },
+            "thread/queue/add" => Queued(data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+            _ => null
+        });
+        var (chat, session) = await ConnectAsync(server);
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ResponseFinished += (_, message) => done.TrySetResult(message);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+
+        await Task.Delay(CodexAppServerBackend.PickupWait * 4);
+        Assert.False(server.Called("thread/queue/start"));
+        chat.RequestStopReply();
+        Assert.Equal("Stopped", await done.Task.WaitAsync(Timeout));
+        Assert.Equal("q1", server.Calls.Single(c => c.Method == "thread/queue/delete").Params.Str("queuedSubmissionId"));
+        await chat.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SendsTheFirstMessageOfANewChat()
+    {
+        string? clientId = null;
+        var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = data.Str("cwd").Length > 0 ? Array.Empty<object>() : new[] { Thread([]) } };
+                case "thread/start": return new { thread = new { id = "t2", cwd = Folder } };
+                // A chat without a sent message has no saved turns, and the app server refuses to list them.
+                case "thread/read" when data.Prop("includeTurns").ValueKind == JsonValueKind.True && clientId == null:
+                    throw new CodexAppServerException("list_turns is not supported yet", refused: true);
+                case "thread/read":
+                    return new { thread = new { id = "t2", name = "New chat", cwd = Folder,
+                        turns = clientId == null ? [] : new[] { Turn("completed", "Hi", clientId, "Welcome") } } };
+                case "thread/queue/add": return Queued(clientId = data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = Array.Empty<object>() };
+                default: return null;
+            }
+        });
+        var (chat, first) = await ConnectAsync(server);
+        var draft = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += session => { if (session != null && session.Id != first.Id) draft.TrySetResult(session); };
+        chat.SwitchProject(first.Id, first.Project!);
+        var session = await draft.Task.WaitAsync(Timeout);
+
+        var sent = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = "";
+        var title = "";
+        chat.SendFinished += (success, _, message) => sent.TrySetResult(success ? "" : message);
+        chat.ResponseChanged += (_, text) => reply = text;
+        chat.ConversationTitleChanged += (_, text) => title = text;
+        chat.ResponseFinished += (success, _) => done.TrySetResult(success);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+
+        Assert.Equal("", await sent.Task.WaitAsync(Timeout));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("Welcome", reply);
+        Assert.Equal("New chat", title);
+        Assert.Equal("t2", server.Calls.Single(c => c.Method == "thread/queue/add").Params.Str("threadId"));
+        await chat.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReopensTheLastChatAtStart(bool exists)
+    {
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([]) } },
+            "thread/read" when data.Str("threadId") == "saved" => exists
+                ? new { thread = new { id = "saved", name = "Saved chat", cwd = Folder, turns = new[] { Turn("completed", "Hi", null, "Hello") } } }
+                : throw new CodexAppServerException("thread not found: saved", refused: true),
+            "thread/read" => new { thread = Thread([]) },
+            _ => null
+        });
+        var opened = new List<string>();
+        var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { RestoreChat = "saved" };
+        chat.ChatOpened += opened.Add;
+        var session = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) session.TrySetResult(s); };
+        chat.Start();
+        var first = await session.Task.WaitAsync(Timeout);
+
+        Assert.Equal(exists ? "Saved chat" : "Example chat", first.Title);
+        Assert.Equal(exists ? 2 : 0, first.History?.Count);
+        Assert.Equal([exists ? "saved" : "t1"], opened);
+        await chat.DisposeAsync();
+    }
+}

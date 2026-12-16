@@ -60,13 +60,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
         _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _desktopTimer.Tick += (_, _) =>
-        {
-            CheckElevatedForeground();
-            if (_host.Chat is DesktopChatBackend desktop && Session is { } session &&
-                PendingProject == null && !IsBusy && !IsDictating && !HasAttachments)
-                desktop.CheckActiveChat(session.Id);
-        };
+        _desktopTimer.Tick += (_, _) => CheckElevatedForeground();
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
         RefreshPrompts();
@@ -85,7 +79,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             PendingProject = null;
             SelectedProject = null;
             OnChatSessionChanged(null);
-            OnPropertyChanged(nameof(IsDesktopChat));
+            OnPropertyChanged(nameof(IsCodexChat));
             OnPropertyChanged(nameof(HasModelPicker));
             WireChat(chat);
             SetStatus(T(ConnectingStatus));
@@ -106,10 +100,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
     }
 
-    public bool IsDesktopChat => _host.Chat is DesktopChatBackend;
+    /// <summary>A Codex agent chat: one reply at a time, no automatic screenshots, Codex models.</summary>
+    public bool IsCodexChat => _host.Chat is CodexAppServerBackend;
     public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
-    public bool CanNavigate => PendingProject == null && !IsDictating && !(IsDesktopChat && IsReplyPending);
-    private string ConnectingStatus => IsDesktopChat ? "Connecting to Codex Desktop…" : "Connecting to the browser…";
+    public bool CanNavigate => PendingProject == null && !IsDictating && !(IsCodexChat && IsReplyPending);
+    private string ConnectingStatus => IsCodexChat ? "Connecting to Codex…" : "Connecting to the browser…";
     private IChatDictation? RemoteDictation => _host.Chat as IChatDictation;
     private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
     private AppSettings Settings => _host.Settings;
@@ -323,7 +318,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.SendFinished += (success, text, message) => Post(() =>
         {
-            if (!success && IsDesktopChat && ComposerText.Length == 0) ComposerText = text;
+            if (!success && IsCodexChat && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
         });
         chat.ResponseChanged += (activity, text) => Post(() =>
@@ -398,7 +393,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ClearConversation();
             ModelState = ModelPickerState.Empty;
             ConversationTitle = T("New conversation");
-            ModelLabel = IsDesktopChat ? T("Model") : "";
+            ModelLabel = IsCodexChat ? T("Model") : "";
             SetStatus("");
             return;
         }
@@ -406,7 +401,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
         SelectedProject = session.Project;
         PendingProject = null;
-        ModelLabel = IsDesktopChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
+        ModelLabel = IsCodexChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -434,7 +429,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private string? _loadedProjectsProvider;
 
     /// <summary>Projects to show while a fresh list loads: only those last loaded for this chat site.</summary>
-    public IReadOnlyList<ChatProject> CachedProjects => _host.Chat is DesktopChatBackend desktop ? desktop.CachedProjects :
+    public IReadOnlyList<ChatProject> CachedProjects =>
         Session is { } session && session.ProviderId == _loadedProjectsProvider ? _loadedProjects : [];
 
     public void RefreshProjects()
@@ -471,7 +466,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLoadError = "";
         ModelState = state;
         var selected = state.Selected;
-        ModelLabel = selected is null ? (IsDesktopChat ?
+        ModelLabel = selected is null ? (IsCodexChat ?
                 (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model")) : _host.Chat.DisplayName(session.ProviderId))
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
@@ -480,7 +475,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void SelectModel(string modelId, string thinkingId)
     {
         if (Session is not { } tab) return;
-        if (!IsDesktopChat) _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
+        if (!IsCodexChat) _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
         (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
@@ -539,11 +534,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             history.OpenProjectChat(Session.Id, SelectedProject);
             return Task.CompletedTask;
         }
-        return _host.OpenChatAsync(Session?.ProviderId ?? (IsDesktopChat ? DesktopChatBackend.Id : Settings.DefaultProvider));
+        return _host.OpenChatAsync(Session?.ProviderId ?? Settings.DefaultProvider);
     }
-
-    [RelayCommand]
-    private void AttachDesktop() => _host.Chat.RequestReconnect();
 
     /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
     public event Action? HistoryChanged;
@@ -737,7 +729,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationPicture = null;
         _localDictation = local;
         Dictation = DictationPhase.Starting;
-        SetStatus(local || IsDesktopChat ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
+        SetStatus(local ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
 
         byte[]? screenshot = null;
         // Screenshots added with the shortcut are sent instead of a new one.
@@ -768,12 +760,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true));
             _startCancel = cancel;
             _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttLanguage, _host.Settings.SttInputDevice);
-            return;
-        }
-        if (IsDesktopChat)
-        {
-            _dictationScreenshot = screenshot;
-            _startCancel = RemoteDictation!.RequestStartDictation(tab.Id, null);
             return;
         }
         _dictationScreenshotAttached = screenshot is not null;
@@ -988,7 +974,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
         byte[]? attachedPicture = null)
     {
-        if (IsDesktopChat && IsReplyPending) { ShowError("Finish the current desktop reply first."); return; }
+        if (IsCodexChat && IsReplyPending) { ShowError("Finish the current Codex reply first."); return; }
         text = text.Trim();
         if (PendingProject != null || Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0) return;
@@ -996,7 +982,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         byte[]? screenshot = takenScreenshot;
         if (screenshot is not null) screenshotAttached = true;
         var withAdded = HasAddedScreenshots(tab.Id);
-        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : !IsDesktopChat;
+        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : !IsCodexChat;
         if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload)
             && (!fromDictation || _includeScreenshot))
         {
@@ -1010,7 +996,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
 
-        if (PendingProject != null || Session != tab || (IsDesktopChat && IsReplyPending)) return;
+        if (PendingProject != null || Session != tab || (IsCodexChat && IsReplyPending)) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);

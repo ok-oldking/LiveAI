@@ -99,7 +99,7 @@ public partial class OverlayWindow : Window
             _vm.RefreshRecentChats();
         };
         vm.RecentChatsLoaded += BuildRecentMenu;
-        ModelMenu.Opening += (_, _) => { if (_vm.IsDesktopChat || _vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
+        ModelMenu.Opening += (_, _) => { if (_vm.IsCodexChat || _vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
         PositionChanged += (_, _) => _geometryTimer.Start();
         Resized += (_, _) =>
         {
@@ -420,11 +420,6 @@ public partial class OverlayWindow : Window
     private void BuildRecentMenu(IReadOnlyList<RecentChat> chats, string status)
     {
         _recentItems.Clear();
-        if (_vm.IsDesktopChat)
-        {
-            var attach = new MenuItem { Header = T("Connect to the current desktop chat"), Command = _vm.AttachDesktopCommand };
-            _recentItems.Add(attach);
-        }
         if (chats.Count == 0)
         {
             _recentItems.Add(new MenuItem { Header = T(status.Length > 0 ? status : "No recent chats"), IsEnabled = false });

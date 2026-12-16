@@ -31,8 +31,7 @@ title to see the full name. Use **New chat** to start a separate conversation.
   the latest activity time when available and otherwise follows the order in the
   project's chat list. The selection also filters **Recent chats** and sets where
   **New chat** opens. Choose **None** to clear the filter and keep the current chat open.
-- **Codex Desktop** distinguishes ChatGPT projects from local Codex workspaces, even when
-  they have the same name. The project must be accessible in the desktop sidebar to start a chat.
+- **Codex** lists a project for each local workspace folder that has chats.
   ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
   checks its page in a temporary background tab. Gemini offers **None**.
 - **Prompt** sets the opening instructions for the next conversation you start or reopen.
@@ -42,12 +41,12 @@ title to see the full name. Use **New chat** to start a separate conversation.
 
 LiveAI sends the opening prompt separately without a screenshot and hides the setup exchange
 from the overlay and read-aloud. Browser mode starts a fresh chat at launch after sign-in.
-Connecting or reconnecting to Codex Desktop leaves the open conversation untouched.
+Codex reopens the chat that was open when LiveAI last closed.
 
 When you reopen a chat, LiveAI skips a prompt it finds in loaded user messages or its saved
 record. Renaming a prompt or changing spacing does not resend it. Editing the instructions
 makes it a new prompt. LiveAI stores conversation IDs, prompt names and text fingerprints in
-`chat-prompts.json` for web chats and `desktop-prompts.json` for desktop threads with stable IDs.
+`chat-prompts.json` for web chats.
 Without a saved record it can only check messages the provider loads.
 
 In **Settings → Prompts**, choose **Add prompt** to make an editable copy. **Default** and
@@ -58,76 +57,31 @@ their own list and selection in `config.json` under `prompts`. Switch the app la
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
 
-### Use Codex Desktop on Windows
+### Use Codex
 
-1. Open the signed-in ChatGPT desktop app. Choose **ChatGPT** for a cloud project or
-   **Codex** for a local workspace, then open the chat you want to use.
-2. In LiveAI, open **Settings → Chat and browser** and set **Chat provider** to
-   **Codex Desktop**. The page becomes **Chat**. Choose **Connect to Codex Desktop**
-   and check for **Connected** and the intended chat title. LiveAI reconnects at launch.
-3. Choose **Prompt** and **Project** in the overlay. Click the conversation name
-   to reopen a chat or choose **New chat**. After navigating manually, use
-   **Connect to the current desktop chat** in the conversation menu.
-4. Pick a **Model** in Settings or the overlay. For an open chat, LiveAI reads the
-   desktop model menu. Background Codex threads use the models advertised by the
-   connected session for text prompts. If the session omits the list, LiveAI reads
-   the visible models from Codex's local cache. Open ChatGPT threads in the desktop window
-   before changing their model.
-5. Type a prompt or use local dictation. To use the desktop microphone instead,
-   enable **Use Codex Desktop dictation** under **Chat** or **Recording**. Allow
-   microphone access in Codex Desktop and open the selected chat with an empty draft.
-   Use the mic button to transcribe into LiveAI for review or hold a talk shortcut
-   and release to send. Desktop dictation can briefly activate the desktop window.
-6. To include screenshots, open the target
-   conversation in the desktop window and leave the composer empty. Select a capture
-   source, then use the camera button or **Right Shift** to add screenshots before
-   sending a prompt. **Right Alt** includes a screenshot with dictation by default.
-   Typed desktop prompts capture nothing automatically.
+LiveAI works with the local Codex chats that Codex Desktop and the Codex CLI share.
+It runs `codex app-server` from the Codex CLI, so install the CLI and make sure `codex` is on PATH.
 
-**Following Codex Desktop.** When connected to the open desktop chat, LiveAI follows
-conversation switches while idle. It waits for dictation, active replies, speech
-and staged screenshots. Switching this way sends no opening prompt. A message
-interrupted by a switch is never automatically resent. Selecting an MCP thread
-from Recent chats keeps it pinned until you reconnect to the current desktop chat.
+1. In **Settings → Chat and browser**, set **Chat provider** to **Codex**. The page becomes **Chat**.
+2. Choose **Project** in the overlay, then click the conversation name to reopen a chat
+   or choose **New chat**. LiveAI loads the last 10 turns of a chat.
+3. Type a prompt or hold a talk shortcut. Speech is always recognized on this PC.
+   Add screenshots with the camera button or **Right Shift**; typed prompts capture nothing automatically.
+4. **Model** in the overlay applies to new chats and to messages LiveAI answers itself.
+
+**Who answers.** LiveAI adds each message to the chat's Codex queue. If the chat is open in
+Codex Desktop, Desktop answers it and shows it live, without coming to the front. Its reply
+reaches LiveAI in one piece when it finishes, and Desktop may show its own notification.
+Otherwise LiveAI answers after a few seconds in its own app server and streams the reply.
+Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing; it can't
+stop a reply Codex Desktop is writing. LiveAI declines any approval request in replies it writes,
+so review approvals in Codex Desktop.
 
 **Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
-links and code blocks in live replies and history. MCP supplies the original
-Markdown when available. When attaching to an existing desktop chat, LiveAI reads
-the text styles, headings, lists and tables exposed by Windows accessibility.
-Use the wrap and copy buttons on a code card, including single-line samples.
-Formatting that Codex omits from accessibility may be lost. Subtitles and local
-speech use plain text.
+links and code blocks. Subtitles and local speech use plain text.
 Markdown images appear as links and open only when clicked.
 
-**Background text and history.** When launched inside a Codex Desktop session that
-provides its bundled `codex-app-tools` MCP server, runtime and connection, LiveAI
-lists recent ChatGPT and local Codex threads by project. It requests up to 50 per
-page and checks older pages when needed to find a workspace's latest thread.
-It loads up to 10 turns when opening a thread. An **MCP** label means text
-goes directly to the selected thread ID. The desktop window can stay on another
-conversation. History can lag behind the desktop view. Stop ends LiveAI's wait
-for an MCP response and the desktop app may continue generating.
-
-**Windows controls.** An ordinary Windows launch generally lacks the inherited
-connection. LiveAI then uses the open chat and visible sidebar through Windows
-accessibility. This also handles new chats and image messages, since the bundled
-send tool only accepts text. For an MCP image send, LiveAI checks the open chat
-against the selected thread and its latest messages. If they disagree, wait for
-history to sync, open the intended chat, then refresh. Keep the app running.
-Neither path launches the Codex CLI or stores account credentials.
-
-LiveAI temporarily puts WebP file paths and then prompt text on the Windows
-clipboard and invokes **Edit → Paste** inside the target window. It checks the
-attachments before sending and removes the temporary files after submission
-or failure. It attempts to restore the previous clipboard unless you copied
-something else. Clipboard managers may see temporary data. Unsupported formats
-or a busy clipboard can prevent a send. Check for an unsent draft after errors.
-LiveAI avoids activating the window during these actions, though Windows and
-app updates can affect focus and accessibility. English controls and Chinese
-chat titles were tested.
-
-The desktop app manages project context, memory, model and permissions. Review
-any approval requests there. Website speech controls are available in browser mode.
+The queue API is experimental in the Codex CLI, so a Codex update may change it.
 
 ## Building
 
@@ -223,7 +177,7 @@ that key's daily downloads.
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
-    Chat/                   IChatBackend, browser providers, desktop chat worker and control parsing
+    Chat/                   IChatBackend, browser providers, Codex app-server backend
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  audio.cpp server, streaming LocalVoice, sentence splitting, TTS text cleanup
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
@@ -238,9 +192,8 @@ assets/pets                 Bundled pets, copied next to the executable
 
 **Chat backends.** The overlay sends a `ChatRequest` to the active `IChatBackend`.
 History, model selection and web composer features are optional interfaces.
-`DesktopChatBackend` serializes calls to the optional `ICodexAppTools` MCP client
-and `IDesktopChatWindow`. The Windows implementation uses UI Automation,
-Microsoft Active Accessibility and temporary clipboard transfers.
+`CodexAppServerBackend` talks JSON-RPC to `codex app-server` over stdio and runs its
+calls on one worker loop.
 
 **Threads.** `ChatBrowser` runs every page operation on one worker loop and reports back through
 events; the view models post them to the UI thread. Hotkeys are polled on their own thread.
@@ -254,7 +207,6 @@ events; the view models post them to the UI thread. Hotkeys are polled on their 
 | `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
 | `IAudioOutput` | WASAPI through NAudio |
 | `IMicrophone` | Local microphone input for sherpa-onnx |
-| `IDesktopChatWindow` | Desktop chat accessibility tree and actions |
 | `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Chrome/Edge discovery, Run key |
 
 ### Adding macOS or Linux

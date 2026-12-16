@@ -31,7 +31,11 @@ public sealed class AppHost : IAsyncDisposable
     public LocalDictation Dictation { get; }
 
     /// <summary>Whether speech is recognized on this PC rather than by the chat site.</summary>
-    public bool UsesLocalRecording => Chat is DesktopChatBackend ? !Settings.DesktopDictation : Settings.RecordingBackend == "sherpa";
+    public bool UsesLocalRecording => Chat switch
+    {
+        CodexAppServerBackend => true,
+        _ => Settings.RecordingBackend == "sherpa"
+    };
 
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
     public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0
@@ -57,15 +61,30 @@ public sealed class AppHost : IAsyncDisposable
 
     private IChatBackend CreateBackend(string providerId) => providerId switch
     {
-        DesktopChatBackend.Id => DesktopChatBackend.Create(Platform.CreateDesktopChat()),
+        CodexAppServerBackend.Id => CreateCodex(),
         _ => new ChatBrowser(CreateBrowserOptions() with { DefaultProviderId = providerId })
             { UsesLocalVoice = _ => UsesLocalVoice }
     };
 
+    /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>
+    private CodexAppServerBackend CreateCodex()
+    {
+        var codex = new CodexAppServerBackend { RestoreChat = Settings.CodexChat };
+        codex.ChatOpened += threadId => { if (Settings.CodexChat != threadId) Store.Update(s => s.CodexChat = threadId); };
+        return codex;
+    }
+
+    // Websites share one browser backend; Codex has its own.
+    private static string BackendKind(string providerId) =>
+        providerId == CodexAppServerBackend.Id ? providerId : "browser";
+
+    private static string BackendKind(IChatBackend chat) =>
+        chat is CodexAppServerBackend ? CodexAppServerBackend.Id : "browser";
+
     public void RefreshChatSettings()
     {
         if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions());
-        if (Chat is DesktopChatBackend desktop) desktop.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
+        if (Chat is CodexAppServerBackend app) app.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
     }
 
     public AudioCppSpeechServer SpeechServer { get; }
@@ -89,13 +108,13 @@ public sealed class AppHost : IAsyncDisposable
             OpeningPromptName: prompt.Name);
     }
 
-    public async Task OpenChatAsync(string providerId, bool attach = false)
+    public async Task OpenChatAsync(string providerId)
     {
         await _switch.WaitAsync();
         try
         {
             if (_closing) return;
-            if ((providerId == DesktopChatBackend.Id) != (Chat is DesktopChatBackend))
+            if (BackendKind(providerId) != BackendKind(Chat))
             {
                 var previous = Chat;
                 Chat = CreateBackend(providerId);
@@ -107,8 +126,7 @@ public sealed class AppHost : IAsyncDisposable
                 return;
             }
             RefreshChatSettings();
-            if (attach && Chat is DesktopChatBackend) Chat.RequestReconnect();
-            else Chat.OpenChat(providerId);
+            Chat.OpenChat(providerId);
         }
         finally { _switch.Release(); }
     }

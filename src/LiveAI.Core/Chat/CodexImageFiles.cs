@@ -2,7 +2,8 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
-internal sealed class DesktopImageFiles : IDisposable
+/// <summary>Screenshots written to temporary files for Codex to read; removed on dispose.</summary>
+internal sealed class CodexImageFiles : IDisposable
 {
     private readonly List<string> _files = [];
     public IReadOnlyList<string> Files => _files;

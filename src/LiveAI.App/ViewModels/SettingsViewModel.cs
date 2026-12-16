@@ -58,15 +58,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         _applyTimer.Tick += (_, _) => { _applyTimer.Stop(); _host.ApplySettings(); RefreshVoiceStatus(); };
         Load();
         _host.Store.Changed += SyncPromptSelection;
-        _host.ChatChanged += TrackBackend;
-        TrackBackend(_host.Chat);
     }
 
     private AppSettings S => _host.Settings;
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
-    public IReadOnlyList<Choice> Sites { get; } = [new("chatgpt", "ChatGPT"), new("gemini", "Gemini"), new(Core.Chat.DesktopChatBackend.Id, "Codex Desktop")];
+    public IReadOnlyList<Choice> Sites { get; } = [new("chatgpt", "ChatGPT"), new("gemini", "Gemini"), new(Core.Chat.CodexAppServerBackend.Id, "Codex")];
+    /// <summary>Codex chats are local: no browser, and speech is always recognized on this PC.</summary>
+    public bool IsCodexProvider => DefaultSite?.Value == Core.Chat.CodexAppServerBackend.Id;
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
@@ -98,7 +98,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _hotkeyAddScreenshot = "";
     [ObservableProperty] private bool _isElevated;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsDesktopProvider))] private Choice? _defaultSite;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsCodexProvider))] private Choice? _defaultSite;
     [ObservableProperty] private bool _browserHeadless;
     [ObservableProperty] private string _browsersFound = "";
 
@@ -152,7 +152,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadBrowsers();
         LoadPrompts();
         CaptureCursor = S.CaptureCursor;
-        UseLocalRecording = IsDesktopProvider ? !S.DesktopDictation : S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         LoadSpeechModels();
         SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource) ?? SpeechSources[0];
@@ -296,8 +296,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.Store.Changed -= SyncPromptSelection;
-        _host.ChatChanged -= TrackBackend;
-        TrackBackend(null);
     }
 
     private void RefreshVoiceStatus()
@@ -331,7 +329,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.Language = value.Value);
         Instance.SetLanguage(value.Value);
         LoadPrompts();
-        RefreshDesktopStatus();
     }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
@@ -345,19 +342,18 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.DefaultProvider = value.Value);
         var loading = _loading;
         _loading = true;
-        UseLocalRecording = IsDesktopProvider ? !S.DesktopDictation : S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         _loading = loading;
-        OnPropertyChanged(nameof(UseDesktopDictation));
     }
     partial void OnBrowserHeadlessChanged(bool value) => Save(s => s.BrowserHeadless = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnUseLocalRecordingChanged(bool value)
     {
         UseWebRecording = !value;
-        if (IsDesktopProvider) Save(s => s.DesktopDictation = !value);
-        else Save(s => s.RecordingBackend = value ? "sherpa" : "web");
-        OnPropertyChanged(nameof(UseDesktopDictation));
+        // Codex has no remote microphone: speech is always recognized on this PC.
+        if (IsCodexProvider) { if (!value) UseLocalRecording = true; return; }
+        Save(s => s.RecordingBackend = value ? "sherpa" : "web");
     }
     partial void OnSpeechModelChanged(Choice? value)
     {
@@ -402,7 +398,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand] private void ShowBrowser() => _host.Chat.Show();
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
-    [RelayCommand] private Task OpenSiteAsync(string providerId) => _host.OpenChatAsync(providerId, attach: true);
+    [RelayCommand] private Task OpenSiteAsync(string providerId) => _host.OpenChatAsync(providerId);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
 

@@ -42,11 +42,11 @@ public partial class OverlayWindow
         };
 
         ProjectButton.Flyout = _projectMenu;
-        _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsDesktopChat);
+        _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsCodexChat);
         _vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName != nameof(_vm.IsDesktopChat)) return;
-            _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsDesktopChat);
+            if (e.PropertyName != nameof(_vm.IsCodexChat)) return;
+            _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsCodexChat);
             _choices = [];
         };
         _projectMenu.Content = new StackPanel

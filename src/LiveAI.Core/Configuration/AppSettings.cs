@@ -34,6 +34,8 @@ public sealed class AppSettings
     };
     public Dictionary<string, ModelChoice> ChatModels { get; set; } = new();
     public string DefaultProvider { get; set; } = "chatgpt";
+    /// <summary>The Codex chat (thread ID) open when LiveAI last closed; reopened at launch.</summary>
+    public string CodexChat { get; set; } = "";
 
     public bool BrowserHeadless { get; set; }
     public bool SetupCompleted { get; set; }
@@ -51,7 +53,6 @@ public sealed class AppSettings
     public int PetIdleSeconds { get; set; } = 10;
 
     /// <summary>"sherpa" (recognized on this PC by the shipped sherpa-onnx models) or "web" (the chat site's dictation).</summary>
-    public bool DesktopDictation { get; set; }
     public string RecordingBackend { get; set; } = "sherpa";
     /// <summary>"web" (the chat site's Read aloud) or "audiocpp".</summary>
     public string PlayingBackend { get; set; } = "web";
@@ -97,7 +98,10 @@ public sealed class AppSettings
         if (SttLanguage is not ("auto" or "zh" or "en")) SttLanguage = "auto";
         SttInputDevice ??= "";
         if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
-        if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.DesktopChatBackend.Id)) DefaultProvider = d.DefaultProvider;
+        // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.
+        if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
+        if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.CodexAppServerBackend.Id)) DefaultProvider = d.DefaultProvider;
+        CodexChat ??= "";
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();

@@ -220,7 +220,7 @@
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
 
-    <Border x:Name="Panel" Classes.codex="{Binding IsDesktopChat}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
+    <Border x:Name="Panel" Classes.codex="{Binding IsCodexChat}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
 
         <!-- Keep the active title separate from the destination for new conversations. -->

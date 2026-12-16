@@ -9,5 +9,4 @@ public sealed record PlatformServices(
     IScreenCapture Capture,
     IAudioOutput Audio,
     IDesktopIntegration Desktop,
-    IMicrophone Microphone,
-    Func<Chat.IDesktopChatWindow> CreateDesktopChat);
+    IMicrophone Microphone);
