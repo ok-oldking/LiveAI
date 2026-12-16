@@ -45,6 +45,7 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
     private IPage? _page;
     private ChatSession? _session;
     private IChatProvider? _openingProvider;
+    private bool _sendOpeningPrompt;
     private bool _awaitingOpeningReply;
     private string? _openingMarker;
     private long? _openingCompleteSince;
@@ -294,10 +295,11 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         await BeginChatAsync(page, provider);
     }
 
-    internal async Task BeginChatAsync(IPage page, IChatProvider provider, ChatProject? project = null)
+    internal async Task BeginChatAsync(IPage page, IChatProvider provider, ChatProject? project = null, bool sendPrompt = true)
     {
         ResetChat(page);
         _openingProject = project;
+        _sendOpeningPrompt = sendPrompt;
         _retriedHome = false;
         await NavigateHomeAsync(page, provider);
     }
@@ -388,7 +390,8 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
 
         // A timeout after clicking Send is ambiguous. Never submit a second copy automatically.
         _openingProvider = null;
-        await FinishOpeningAsync(page, provider, _options, project: _openingProject);
+        var options = _sendOpeningPrompt ? _options : _options with { OpeningPrompt = "" };
+        await FinishOpeningAsync(page, provider, options, project: _openingProject);
     }
 
     private async Task FinishOpeningAsync(IPage page, IChatProvider provider, BrowserOptions options,

@@ -136,16 +136,23 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
     public void OpenChat(string providerId) => Navigate(_sessionId, null);
     public void OpenRecentChat(string sessionId, RecentChat chat) => Navigate(sessionId, chat);
 
-    private void Navigate(string? sessionId, RecentChat? chat, ChatProject? project = null)
+    private void Navigate(string? sessionId, RecentChat? chat, ChatProject? project = null, bool resumeLatest = false)
     {
         // Attaching/reconnecting only observes the current window. Only an explicit
         // New chat or conversation selection can submit a setup message.
-        var prompt = sessionId != null ? OpeningPrompt : null;
+        var prompt = sessionId != null && !resumeLatest ? OpeningPrompt : null;
         CancelRecording();
         RequestStopReply();
         _queue.Writer.TryWrite(async () =>
         {
             if (sessionId != null && sessionId != _sessionId) throw new ChatError(Changed);
+            DesktopChatPage? previous = null;
+            if (resumeLatest)
+            {
+                var recent = await ListRecentChatsAsync(sessionId!, project);
+                chat = recent.Chats.FirstOrDefault(c => !c.StartsChat);
+                previous = recent.Sidebar;
+            }
             if (chat != null && _chats.TryGetValue(chat.Target, out var selected))
             {
                 ToolHistory history;
@@ -155,12 +162,11 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                 await ConnectAsync(null, selected, history.Messages, prompt, false);
                 return;
             }
-            DesktopChatPage? previous = null;
-            if (sessionId != null)
+            if (sessionId != null && previous == null)
                 previous = _selected != null || _target == null ? Read() ?? throw new ChatError(Unavailable) : Current(sessionId);
             if (previous != null)
             {
-                if (project != null)
+                if (project != null && chat == null)
                 {
                     previous = await RevealProjectsAsync(previous, project);
                     chat = ProjectAction(previous, project);
@@ -171,19 +177,28 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                 if (id == null) throw new ChatError("Expand the desktop sidebar and try again.");
                 if (chat?.IsCurrent != true) window.Invoke(id);
             }
-            _sessionId = null;
-            _target = null;
-            _selected = null;
-            SessionChanged?.Invoke(null);
-            SetConnection(false, true, "Connecting to Codex Desktop…");
-            ConnectionChanged?.Invoke(false);
-            StatusChanged?.Invoke("Connecting to Codex Desktop…");
+            // A project switch is navigation on the existing connection. Keep
+            // the previous session available for recovery until the target is verified.
+            if (!resumeLatest)
+            {
+                _sessionId = null;
+                _target = null;
+                _selected = null;
+                SessionChanged?.Invoke(null);
+                SetConnection(false, true, "Connecting to Codex Desktop…");
+                ConnectionChanged?.Invoke(false);
+                StatusChanged?.Invoke("Connecting to Codex Desktop…");
+            }
             var hosted = sessionId == null && await RefreshToolsAsync();
+            var deadline = Environment.TickCount64 + 5_000;
             IReadOnlyList<ChatMessage>? lastHistory = null;
             for (int attempt = 0; attempt < 20; attempt++)
             {
-                if (previous != null || attempt > 0) await Task.Delay(220, _shutdown.Token);
-                var page = hosted ? TryRead() : Read();
+                if (resumeLatest && Environment.TickCount64 >= deadline) break;
+                if (attempt > 0 || (previous != null && !resumeLatest))
+                    await Task.Delay(resumeLatest ? 80 : 220, _shutdown.Token);
+                var page = resumeLatest && chat?.IsCurrent == true && attempt == 0 ? previous :
+                    hosted ? TryRead() : Read();
                 if (page == null && hosted)
                 {
                     await ConnectAsync(null, null, [], null, false);
@@ -194,11 +209,21 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                     page.Title == previous.Title && (previous.LastUserId != null || chat is { StartsChat: false })) continue;
                 if (chat is { StartsChat: false } && page.Title != chat.Title) continue;
                 if (chat is { StartsChat: true, Project.Length: > 0 } &&
-                    (page.DraftProject != chat.Project || page.Mode != chat.Scope?.Source)) continue;
+                    (page.DraftProject != chat.Project || page.Project?.Source != chat.Scope?.Source)) continue;
                 var match = hosted ? await MatchActiveAsync(page) : null;
                 var fresh = previous != null && (chat == null || chat.StartsChat);
                 if (fresh && (page.LastUserId != null || page.Messages.Count > 0)) continue;
                 if (fresh && chat == null && page.ConversationTitle.Length != 0) continue;
+                if (resumeLatest && chat is { StartsChat: false })
+                {
+                    // A ChatGPT project can contain Codex conversations. The
+                    // selected sidebar row identifies the project, not the model.
+                    if (page.Project is { } scope ? !SameProjectName(project!, scope) : page.Mode != project!.Source) continue;
+                    // Wait briefly for history after the title changes. Empty or
+                    // streaming chats can still be opened when nothing will be sent.
+                    if (attempt < 5 && !chat.IsCurrent &&
+                        (page.Messages.Count == 0 || page.LastUserId == previous?.LastUserId)) continue;
+                }
                 if (chat is { StartsChat: false } && prompt is { IsNone: false })
                 {
                     // Wait for the selected thread to populate before checking for a duplicate.
@@ -209,10 +234,11 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                         continue;
                     }
                 }
+                if (resumeLatest) SessionChanged?.Invoke(null);
                 await ConnectAsync(page, match?.Chat, match?.History.Messages ?? page.Messages, prompt, fresh, project ?? chat?.Scope);
                 return;
             }
-            throw new ChatError(Unavailable);
+            throw new ChatError(resumeLatest ? "Could not load this conversation. No prompt was sent." : Unavailable);
         });
     }
 
@@ -264,6 +290,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
         if (chat != null) history = _promptHistory.VisibleHistory(chat.Key, history);
         history = history.Select(DesktopReply.Format).ToList();
         var label = chat?.Label ?? page?.Label ?? ChooseChat;
+        if (page != null) CacheProjects(page);
         SetConnection(true, false, label);
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
@@ -276,24 +303,31 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
         try
         {
             if (_sessionId != sessionId) throw new ChatError(Changed);
-            List<RecentChat> chats;
-            if (await RefreshToolsAsync(project))
-            {
-                chats = _chats.Values.Select(c => new RecentChat(c.Title, c.Key, _promptHistory.Names(c.Key), c.Key == _selected?.Key,
-                    c.Project.Length == 0 ? c.Mode : $"{c.Mode} · {c.Project}", Scope: c.Scope)).ToList();
-                if (TryRead() is { } page) chats.AddRange(page.Chats.Where(c => c.StartsChat));
-            }
-            else if (_selected != null || _target == null) throw new ChatError(ToolError);
-            else chats = await SidebarChatsAsync(sessionId, project);
-            if (project != null)
-            {
-                var unique = _projects.Count(p => SameProjectName(project, p)) == 1;
-                chats = chats.Where(c => c.Scope == project || (unique && SameProjectName(project, c.Scope))).ToList();
-            }
+            var (chats, _) = await ListRecentChatsAsync(sessionId, project);
             RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 && project == null ? "Expand the desktop sidebar and try again." : "");
         }
         catch (Exception error) { RecentChatsLoaded?.Invoke(sessionId, [], ErrorText(error)); }
     });
+
+    private async Task<(List<RecentChat> Chats, DesktopChatPage? Sidebar)> ListRecentChatsAsync(string sessionId, ChatProject? project)
+    {
+        if (await RefreshToolsAsync(project))
+        {
+            var chats = _chats.Values.Where(c => project == null || c.Scope == project)
+                .OrderByDescending(c => c.UpdatedAt)
+                .Select(c => new RecentChat(c.Title, c.Key, _promptHistory.Names(c.Key), c.Key == _selected?.Key,
+                    c.Project.Length == 0 ? c.Mode : $"{c.Mode} · {c.Project}", Scope: c.Scope)).ToList();
+            if (project == null && TryRead() is { } visible) chats.AddRange(visible.Chats.Where(c => c.StartsChat));
+            return (chats, null);
+        }
+        if (_selected != null || _target == null) throw new ChatError(ToolError);
+        var page = await SidebarChatsAsync(sessionId, project);
+        var sidebar = page.Chats;
+        if (project == null) return (sidebar, page);
+        var unique = _projects.Count(p => SameProjectName(project, p)) == 1 &&
+            sidebar.Count(c => c.StartsChat && SameProjectName(project, c.Scope)) <= 1;
+        return (sidebar.Where(c => c.Scope == project || (unique && SameProjectName(project, c.Scope))).ToList(), page);
+    }
 
     public void RequestSend(ChatRequest request)
     {

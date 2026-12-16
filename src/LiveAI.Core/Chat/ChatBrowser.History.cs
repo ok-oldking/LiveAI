@@ -36,6 +36,34 @@ public sealed partial class ChatBrowser
         await BeginChatAsync(page, ProviderFor(page), project);
     });
 
+    public void SwitchProject(string sessionId, ChatProject project) => Enqueue(async () =>
+    {
+        if (FindPage(sessionId) is { } page) await SwitchProjectAsync(page, ProviderFor(page), project);
+        else OpeningFailed?.Invoke("The chat tab was closed");
+    });
+
+    internal async Task SwitchProjectAsync(IPage page, IChatProvider provider, ChatProject project)
+    {
+        if (provider.Id != "chatgpt" || !ChatProviders.IsProjectUrl(project.Id))
+        {
+            OpeningFailed?.Invoke("This chat site cannot open projects");
+            return;
+        }
+        try
+        {
+            var chats = await ListRecentChatsAsync(page, provider, project);
+            if (chats.FirstOrDefault() is { } latest)
+                await OpenRecentChatAsync(page, provider, latest.Target, latest.Title, project, sendPrompt: false);
+            else
+                await BeginChatAsync(page, provider, project, sendPrompt: false);
+        }
+        catch (Exception error) when (error is PlaywrightException or TimeoutException)
+        {
+            Log.Warning($"Could not list project chats: {FirstLine(error.Message)}");
+            OpeningFailed?.Invoke("Could not load recent chats");
+        }
+    }
+
     private static List<ChatProject> Projects(JsonElement links) => links.Items()
         .Where(l => l.Bool("isProject") && ChatProviders.IsProjectUrl(l.Str("url")))
         .Select(l => new ChatProject(l.Str("url"), l.Str("title"), "ChatGPT")).ToList();
@@ -163,11 +191,12 @@ public sealed partial class ChatBrowser
             await OpenRecentChatAsync(page, ProviderFor(page), chat.Target, chat.Title, chat.Scope);
     });
 
-    internal async Task OpenRecentChatAsync(IPage page, IChatProvider provider, string url, string? title = null, ChatProject? project = null)
+    internal async Task OpenRecentChatAsync(IPage page, IChatProvider provider, string url, string? title = null,
+        ChatProject? project = null, bool sendPrompt = true)
     {
         var key = ChatProviders.ConversationKey(provider.Id, url);
         if (key is null) throw new ArgumentException("Expected a conversation on the current site.", nameof(url));
-        var options = _options;
+        var options = sendPrompt ? _options : _options with { OpeningPrompt = "" };
         ResetChat(page);
         SetStatus("Loading conversation…");
         try

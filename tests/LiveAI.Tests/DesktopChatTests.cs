@@ -264,6 +264,7 @@ public class DesktopChatTests
         public int Sends;
         public int Polls;
         public bool LostReceipt;
+        public bool PagedWorkspace;
         public string OldReply = "Old reply";
         public string NewReply = "New reply";
         public JsonElement Sent;
@@ -277,10 +278,30 @@ public class DesktopChatTests
             switch (name)
             {
                 case "list_projects":
+                    if (PagedWorkspace)
+                    {
+                        result = new { projects = new[] {
+                            new { projectId = "p", projectKind = "local", label = "Games" },
+                            new { projectId = "other", projectKind = "local", label = "Games" }
+                        } };
+                        break;
+                    }
                     result = new { projects = new[] { new { projectId = "p", projectKind = "chatgpt", label = "Games" } } };
                     break;
                 case "list_threads":
                     var kind = args.Str("source");
+                    if (PagedWorkspace && kind == "codex")
+                    {
+                        result = args.Str("cursor") == "next"
+                            ? new { threads = new[] {
+                                new { id = "older", kind, hostId = "local", projectId = "p", title = "Old", updatedAt = 1 },
+                                new { id = "codex", kind, hostId = "local", projectId = "p", title = "Latest", updatedAt = 2 }
+                            } }
+                            : new { nextCursor = "next", threads = new[] {
+                                new { id = "other", kind, hostId = "local", projectId = "other", title = "Wrong", updatedAt = 3 }
+                            } };
+                        break;
+                    }
                     result = new { threads = new[] { new { id = kind, kind, hostId = "local", projectId = "p", title = "Shared name" } } };
                     break;
                 case "read_thread":
@@ -381,6 +402,37 @@ public class DesktopChatTests
         Assert.Equal("New reply", text);
         Assert.Equal(synced, html.Contains("<strong>New</strong>"));
         Assert.Equal(1, tools.Sends);
+    }
+
+    [Fact]
+    public async Task SwitchUsesLatestActivityInTheExactWorkspaceAcrossHistoryPages()
+    {
+        var tools = new Tools { PagedWorkspace = true };
+        await using var backend = new DesktopChatBackend(new UploadWindow { HideWindow = true }, tools);
+        var initial = await Connect(backend);
+        var project = new ChatProject("p", "Games", "Codex");
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        backend.OpeningFailed += error => opened.TrySetException(new Exception(error));
+        backend.SwitchProject(initial.Id, project);
+        var latest = await opened.Task.WaitAsync(Timeout);
+        Assert.Equal(project, latest.Project);
+        Assert.Equal("Latest", latest.Title);
+        Assert.Equal([Question, "Old reply"], latest.History!.Select(m => m.Text));
+        Assert.Equal(0, tools.Sends);
+    }
+
+    [Fact]
+    public void LocalModelCacheListsOnlyVisibleChoicesInPriorityOrder()
+    {
+        var cache = JsonSerializer.SerializeToElement(new { models = new object[] {
+            new { slug = "hidden", visibility = "hide" },
+            new { slug = "second", visibility = "list", priority = 2 },
+            new { slug = "first", visibility = "list", priority = 1 },
+            new { slug = "second", visibility = "list" },
+            new { visibility = "list" }
+        } });
+        Assert.Equal(["first", "second"], CodexAppTools.CachedModelIds(cache));
     }
 
     [Theory]

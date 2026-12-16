@@ -13,10 +13,10 @@ namespace LiveAI.App.Views;
 public partial class OverlayWindow
 {
     private readonly MenuFlyout _promptMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
-    private readonly Flyout _projectMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
+    private readonly Flyout _projectMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterClasses = { "projects" } };
     private readonly TextBox _search = new() { MinHeight = 32, FontSize = 13 };
-    private readonly ListBox _projects = new() { MaxHeight = 260, Background = Brushes.Transparent };
-    private readonly TextBlock _projectStatus = new() { FontSize = 12, Opacity = .75, TextWrapping = TextWrapping.Wrap };
+    private readonly ListBox _projects = new() { MaxHeight = 306, Background = Brushes.Transparent };
+    private readonly TextBlock _projectStatus = new() { FontSize = 12, Margin = new Thickness(8, 4), Opacity = .75, TextWrapping = TextWrapping.Wrap };
     private IReadOnlyList<ChatProject> _choices = [];
     private string _loadStatus = "";
 
@@ -42,14 +42,22 @@ public partial class OverlayWindow
         };
 
         ProjectButton.Flyout = _projectMenu;
+        _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsDesktopChat);
+        _vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(_vm.IsDesktopChat)) return;
+            _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsDesktopChat);
+            _choices = [];
+        };
         _projectMenu.Content = new StackPanel
         {
-            Width = 300, Spacing = 6, Children = { _search, _projects, _projectStatus }
+            Width = 316, Spacing = 6, Children = { _search, _projects, _projectStatus }
         };
         _projectMenu.Opening += (_, _) =>
         {
-            _choices = [];
-            _loadStatus = _vm.Session == null ? "Wait for the chat to be ready" : "Loading projects…";
+            _choices = _vm.CachedProjects;
+            _loadStatus = _vm.Session == null ? "Wait for the chat to be ready" :
+                _choices.Count == 0 ? "Loading projects…" : "";
             _search.PlaceholderText = T("Search projects");
             _search.Text = "";
             FilterProjects();
@@ -58,6 +66,7 @@ public partial class OverlayWindow
         _projectMenu.Opened += (_, _) => Dispatcher.UIThread.Post(() => _search.Focus(), DispatcherPriority.Input);
         _vm.ProjectsLoaded += (projects, status) =>
         {
+            if (status == _loadStatus && _choices.SequenceEqual(projects)) return;
             _choices = projects;
             _loadStatus = status;
             if (_projectMenu.IsOpen) FilterProjects();
@@ -78,7 +87,6 @@ public partial class OverlayWindow
                 e.Handled = true;
             }
         };
-        _projects.Tapped += (_, _) => ChooseProject();
         _projects.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -90,7 +98,7 @@ public partial class OverlayWindow
     private void ChooseProject()
     {
         if (_projects.SelectedItem is not ListBoxItem { Tag: ChatProject project }) return;
-        _vm.SelectedProject = project.Id == "" ? null : project;
+        _vm.SwitchProject(project.Id == "" ? null : project);
         _projectMenu.Hide();
     }
 
@@ -102,20 +110,25 @@ public partial class OverlayWindow
         {
             var current = _vm.SelectedProject;
             var active = current == null ? project.Id == "" : current == project;
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
-            var check = new TextBlock { Text = active ? "✓" : "", Width = 14, Foreground = Brush.Parse("#4CC9F0") };
-            var name = new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13 };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("14,*,Auto,14"), ColumnSpacing = 8 };
+            var icon = new PathIcon { Data = ProjectIcon.Data, Width = 13, Height = 13, IsVisible = project.Id != "" };
+            var check = new TextBlock { Text = active ? "✓" : "", Foreground = ProjectIcon.Foreground };
+            var name = new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, MaxLines = 1 };
             var source = new TextBlock { Text = project.Source, FontSize = 11, Opacity = .72, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             Grid.SetColumn(name, 1);
             Grid.SetColumn(source, 2);
+            Grid.SetColumn(check, 3);
+            row.Children.Add(icon);
             row.Children.Add(check);
             row.Children.Add(name);
             row.Children.Add(source);
             var item = new ListBoxItem { Content = row, Tag = project, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+            item.Classes.Set("current", active);
+            item.Tapped += (_, _) => { _projects.SelectedItem = item; ChooseProject(); };
             ToolTip.SetTip(item, project.Name);
             _projects.Items.Add(item);
         }
-        _projectStatus.Text = _loadStatus.Length > 0 ? T(_loadStatus)
-            : _projects.ItemCount == 0 ? T("No matching projects") : T("Filters conversations and sets the project for new chats.");
+        _projectStatus.IsVisible = _loadStatus.Length > 0 || _projects.ItemCount == 0;
+        _projectStatus.Text = _loadStatus.Length > 0 ? T(_loadStatus) : T("No matching projects");
     }
 }

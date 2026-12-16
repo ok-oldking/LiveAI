@@ -30,6 +30,7 @@ public interface IChatBackend : IAsyncDisposable
 public interface IChatHistory
 {
     void RequestProjects(string sessionId);
+    void SwitchProject(string sessionId, ChatProject project);
     void OpenProjectChat(string sessionId, ChatProject project);
     event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
     event Action<string, string>? ConversationTitleChanged;

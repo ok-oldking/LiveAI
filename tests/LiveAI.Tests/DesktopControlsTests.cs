@@ -14,6 +14,7 @@ public sealed class DesktopControlsTests
         public string Model = "GPT-A";
         public string Menu = "";
         public bool ChatGpt;
+        public bool FailDismiss;
         public bool Recording;
         public bool Disconnected;
         public List<string> Actions = [];
@@ -49,6 +50,7 @@ public sealed class DesktopControlsTests
         public void Invoke(string id)
         {
             Actions.Add(id);
+            if (FailDismiss && id == "model" && Menu == "choices") throw new InvalidOperationException();
             switch (id)
             {
                 case "model": Menu = Menu.Length > 0 ? "" : ChatGpt ? "choices" : "root"; break;
@@ -130,6 +132,24 @@ public sealed class DesktopControlsTests
         chat.RequestSelectModel(id, "GPT-A", "");
         Assert.False(await changed.Task.WaitAsync(Limit));
         Assert.Equal(actions, window.Actions.Count);
+    }
+
+    [Fact]
+    public async Task MenuDismissalFailureDoesNotReportAnErrorAfterPublishingModels()
+    {
+        var window = new Desktop { FailDismiss = true };
+        await using var chat = new DesktopChatBackend(window);
+        var id = await Connect(chat);
+        var errors = new List<string>();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ModelSelected += (ok, message) => { if (!ok) errors.Add(message); };
+        chat.ProjectsLoaded += (_, _, _) => finished.TrySetResult();
+        chat.RequestModelOptions(id);
+        chat.RequestProjects(id); // Runs after menu cleanup on the same worker.
+        await finished.Task.WaitAsync(Limit);
+        Assert.Equal(["model", "select", "model"], window.Actions);
+        Assert.Equal(2, chat.Models.Models.Count);
+        Assert.Empty(errors);
     }
 
     [Theory]

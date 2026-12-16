@@ -6,7 +6,24 @@ public sealed partial class DesktopChatBackend
 {
     public event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
     public event Action<string, string>? ConversationTitleChanged;
-    private IReadOnlyList<ChatProject> _projects = [];
+    private volatile IReadOnlyList<ChatProject> _projects = [];
+    private IReadOnlyList<ChatProject> _toolProjects = [];
+    private long _projectsFreshUntil;
+    public IReadOnlyList<ChatProject> CachedProjects => _projects;
+
+    private void CacheProjects(DesktopChatPage? page)
+    {
+        var projects = _toolProjects.ToList();
+        if (page != null)
+            foreach (var entry in page.Chats)
+                if (entry.Scope is { } project && !projects.Any(p => SameProjectName(p, project)))
+                    projects.Add(project);
+        _projects = projects;
+        // The initial snapshot already contains expanded projects. Defer expanding
+        // collapsed sections until the user actually opens the picker.
+        _projectsFreshUntil = projects.Count > 0 && page?.CollapsedSections.Count is not > 0
+            ? Environment.TickCount64 + 10_000 : 0;
+    }
 
     private static List<ChatProject> ToolProjects(JsonElement result) =>
         result.Items("projects").Where(p => p.Str("projectId").Length > 0 && p.Str("label").Length > 0 &&
@@ -19,20 +36,20 @@ public sealed partial class DesktopChatBackend
         try
         {
             if (sessionId != _sessionId) throw new ChatError(Changed);
-            var projects = new List<ChatProject>();
+            if (Environment.TickCount64 < _projectsFreshUntil)
+            {
+                ProjectsLoaded?.Invoke(sessionId, _projects, "");
+                return;
+            }
             if (_tools != null)
             {
-                try { projects = ToolProjects(await _tools.CallAsync("list_projects", new { }, _shutdown.Token)); }
-                catch (Exception) when (!_shutdown.IsCancellationRequested) { /* Use the accessible sidebar. */ }
+                try { _toolProjects = ToolProjects(await _tools.CallAsync("list_projects", new { }, _shutdown.Token)); }
+                catch (Exception) when (!_shutdown.IsCancellationRequested) { _toolProjects = []; }
             }
             var visible = TryRead();
-            if (projects.Count == 0 && visible != null) visible = await RevealProjectsAsync(visible);
-            if (visible is { } page)
-                foreach (var action in page.Chats)
-                    if (action.Scope is { } project && !projects.Any(p => SameProjectName(p, project)))
-                        projects.Add(project);
-            _projects = projects;
-            ProjectsLoaded?.Invoke(sessionId, projects, projects.Count > 0 ? "" : "Expand the desktop sidebar and try again.");
+            if (_toolProjects.Count == 0 && visible != null) visible = await RevealProjectsAsync(visible);
+            CacheProjects(visible);
+            ProjectsLoaded?.Invoke(sessionId, _projects, _projects.Count > 0 ? "" : "Expand the desktop sidebar and try again.");
         }
         catch (Exception error) { ProjectsLoaded?.Invoke(sessionId, [], ErrorText(error)); }
     });
@@ -41,6 +58,8 @@ public sealed partial class DesktopChatBackend
         left.Name == right?.Name && left.Source == right.Source;
 
     public void OpenProjectChat(string sessionId, ChatProject project) => Navigate(sessionId, null, project);
+
+    public void SwitchProject(string sessionId, ChatProject project) => Navigate(sessionId, null, project, resumeLatest: true);
 
     // Only expand project lists in response to a project picker action.
     private async Task<DesktopChatPage> RevealProjectsAsync(DesktopChatPage page, ChatProject? project = null)
@@ -62,12 +81,12 @@ public sealed partial class DesktopChatBackend
         return page;
     }
 
-    private async Task<List<RecentChat>> SidebarChatsAsync(string session, ChatProject? project)
+    private async Task<DesktopChatPage> SidebarChatsAsync(string session, ChatProject? project)
     {
         var page = Current(session);
-        if (project == null) return page.Chats;
+        if (project == null) return page;
         page = await RevealProjectsAsync(page, project);
-        if (page.Chats.Any(c => !c.StartsChat && SameProjectName(project, c.Scope))) return page.Chats;
+        if (page.Chats.Any(c => !c.StartsChat && SameProjectName(project, c.Scope))) return page;
         var action = ProjectAction(page, project);
         if (page.CollapsedProjects.TryGetValue(action.Target, out var row))
         {
@@ -79,7 +98,7 @@ public sealed partial class DesktopChatBackend
                 if (page.Chats.Any(c => !c.StartsChat && SameProjectName(project, c.Scope))) break;
             }
         }
-        return page.Chats;
+        return page;
     }
 
     private RecentChat ProjectAction(DesktopChatPage page, ChatProject project)

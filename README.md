@@ -26,9 +26,11 @@ is not in use).
 Click the conversation name in the overlay to open **Recent chats**. Hover over a shortened
 title to see the full name. Use **New chat** to start a separate conversation.
 
-- **Project** lets you search by name. Choose a project to filter **Recent chats** and set
-  where **New chat** opens. Changing the filter leaves the current chat open. Choose **None**
-  to see all recent chats and use the provider’s general new chat action.
+- **Project** lets you search by name. Switching projects opens the latest chat or an
+  empty draft if there are no chats. This doesn't send an opening prompt. LiveAI uses
+  the latest activity time when available and otherwise follows the order in the
+  project's chat list. The selection also filters **Recent chats** and sets where
+  **New chat** opens. Choose **None** to clear the filter and keep the current chat open.
 - **Codex Desktop** distinguishes ChatGPT projects from local Codex workspaces, even when
   they have the same name. The project must be accessible in the desktop sidebar to start a chat.
   ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
@@ -68,7 +70,8 @@ as administrator too (LiveAI warns when this happens).
    **Connect to the current desktop chat** in the conversation menu.
 4. Pick a **Model** in Settings or the overlay. For an open chat, LiveAI reads the
    desktop model menu. Background Codex threads use the models advertised by the
-   connected session for text prompts. Open ChatGPT threads in the desktop window
+   connected session for text prompts. If the session omits the list, LiveAI reads
+   the visible models from Codex's local cache. Open ChatGPT threads in the desktop window
    before changing their model.
 5. Type a prompt or use local dictation. To use the desktop microphone instead,
    enable **Use Codex Desktop dictation** under **Chat** or **Recording**. Allow
@@ -99,7 +102,8 @@ Markdown images appear as links and open only when clicked.
 **Background text and history.** When launched inside a Codex Desktop session that
 provides its bundled `codex-app-tools` MCP server, runtime and connection, LiveAI
 lists recent ChatGPT and local Codex threads by project. It requests up to 50 per
-source and loads up to 10 turns when opening a thread. An **MCP** label means text
+page and checks older pages when needed to find a workspace's latest thread.
+It loads up to 10 turns when opening a thread. An **MCP** label means text
 goes directly to the selected thread ID. The desktop window can stay on another
 conversation. History can lag behind the desktop view. Stop ends LiveAI's wait
 for an MCP response and the desktop app may continue generating.

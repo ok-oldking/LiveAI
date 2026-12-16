@@ -52,7 +52,7 @@ public static class ChineseCatalog
         ["What would you like to ask?"] = "想问点什么？",
         ["None opens a conversation without sending an opening prompt."] = "选择“无”时，打开对话不会发送开场提示词。",
         ["Expand the selected project in Codex Desktop and try again."] = "请在 Codex 桌面版中展开所选项目后重试。",
-        ["Filters conversations and sets the project for new chats."] = "筛选对话，并指定新对话所属的项目。",
+        ["This chat site cannot open projects"] = "此聊天网站无法打开项目",
         ["Could not load projects"] = "无法加载项目",
         ["No matching projects"] = "没有匹配的项目",
         ["Loading projects…"] = "正在加载项目…",

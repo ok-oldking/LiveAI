@@ -1,3 +1,5 @@
+using LiveAI.Core.Diagnostics;
+
 namespace LiveAI.Core.Chat;
 
 public sealed partial class DesktopChatBackend
@@ -13,7 +15,7 @@ public sealed partial class DesktopChatBackend
     private void PublishCurrentModel(DesktopChatPage? page)
     {
         _sendModel = null;
-        _models = new ModelPickerState([], page?.ModelLabel ?? "");
+        _models = new ModelPickerState([], page?.ModelLabel ?? _selected?.Model ?? "");
         ModelStateChanged?.Invoke(_sessionId!, _models);
     }
 
@@ -54,7 +56,7 @@ public sealed partial class DesktopChatBackend
                         if (!supported.Contains(choice)) throw new ChatError(NoModels);
                         _sendModel = choice;
                     }
-                    _models = new ModelPickerState(supported.Select(id => new ModelOption(id, id)).ToList(), _sendModel ?? "");
+                    _models = new ModelPickerState(supported.Select(id => new ModelOption(id, id)).ToList(), _sendModel ?? _selected.Model);
                     ModelStateChanged?.Invoke(sessionId, _models);
                     if (choice != null) ModelSelected?.Invoke(true, "");
                     return;
@@ -118,10 +120,18 @@ public sealed partial class DesktopChatBackend
             {
                 if (opened)
                 {
-                    var tree = window.Read();
-                    if (tree.Any(n => n.Id == trigger.Id) && tree.Any(n => n.Role == "menuitemradio" ||
-                        n.Role == "menuitem" && n.Name is "Select model" or "选择模型"))
-                        window.Invoke(trigger.Id);
+                    try
+                    {
+                        var tree = window.Read();
+                        if (tree.SkipWhile(n => n.Id != trigger.Id).Any(n => n.Role == "menuitemradio" ||
+                            n.Role == "menuitem" && n.Name is "Select model" or "选择模型"))
+                            window.Invoke(trigger.Id);
+                    }
+                    catch (Exception error)
+                    {
+                        // A failed dismissal must not turn a published result into a second, failed result.
+                        Log.Warning($"Could not close the desktop model menu ({error.GetType().Name}).");
+                    }
                 }
             }
         }

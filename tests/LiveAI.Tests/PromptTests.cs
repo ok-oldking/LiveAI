@@ -345,6 +345,41 @@ public class PromptTests
     }
 
     [SkippableFact]
+    public async Task SwitchingWebProjectsResumesTheFirstScopedConversationWithoutSending()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await LaunchAsync(playwright);
+        var page = await browser.NewPageAsync();
+        var project = new ChatProject("https://chatgpt.com/g/g-p-demo/project", "Demo", "ChatGPT");
+        await page.RouteAsync("**/*", route => route.Request.Url.EndsWith("/api/auth/session")
+            ? route.FulfillAsync(new() { Json = new { user = true } })
+            : route.FulfillAsync(new() { ContentType = "text/html", Body = """
+                <nav>
+                  <a href="/c/outside">Outside</a>
+                  <a href="/g/g-p-demo/project">Demo</a>
+                  <a href="/g/g-p-demo/c/latest">Latest</a>
+                  <a href="/g/g-p-demo/c/older">Older</a>
+                </nav>
+                <div data-message-author-role="user">Question</div>
+                <div data-message-author-role="assistant"><div class="markdown">Answer</div></div>
+                <form><div id="prompt-textarea" role="textbox" contenteditable="true"></div></form>
+                """ }));
+        await using var chat = new ChatBrowser(new BrowserOptions(false, "chatgpt", [], "Do not send", new Dictionary<string, ModelChoice>()));
+        var provider = chat.Providers["chatgpt"];
+        await page.GotoAsync(provider.HomeUrl);
+        ChatSession? session = null;
+        chat.SessionChanged += value => session = value;
+        chat.OpeningFailed += error => Assert.Fail(error);
+        await chat.SwitchProjectAsync(page, provider, project);
+        Assert.Equal("https://chatgpt.com/g/g-p-demo/c/latest", page.Url);
+        Assert.Equal("Latest", session?.Title);
+        Assert.Equal(project, session?.Project);
+        Assert.Equal(["Question", "Answer"], session!.History!.Select(m => m.Text));
+        Assert.Empty(await page.Locator("#prompt-textarea").InnerTextAsync());
+    }
+
+    [SkippableFact]
     public async Task CollapsedWebProjectLoadsWithoutChangingTheActiveChat()
     {
         Skip.IfNot(OperatingSystem.IsWindows());

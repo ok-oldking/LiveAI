@@ -45,6 +45,51 @@
       <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Padding" Value="4,6" />
     </Style>
+    <Style Selector="FlyoutPresenter.projects">
+      <Setter Property="Background" Value="{StaticResource MenuFlyoutPresenterBackground}" />
+      <Setter Property="BorderBrush" Value="{StaticResource MenuFlyoutPresenterBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="7" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects.codex">
+      <Setter Property="Background" Value="#232426" />
+      <Setter Property="BorderBrush" Value="#414244" />
+      <Setter Property="FontFamily" Value="Segoe UI" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects TextBox">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="#25FFFFFF" />
+      <Setter Property="Background" Value="#33000000" />
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects TextBox:focus /template/ Border#PART_BorderElement">
+      <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
+      <Setter Property="Background" Value="#33000000" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects ListBoxItem">
+      <Setter Property="Padding" Value="10,0" />
+      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects ListBoxItem PathIcon">
+      <Setter Property="Foreground" Value="#A0FFFFFF" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects ListBoxItem.current PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects ListBoxItem.current">
+      <Setter Property="Background" Value="#204CC9F0" />
+    </Style>
+    <Style Selector="FlyoutPresenter.projects ListBoxItem:pointerover /template/ ContentPresenter,
+                     FlyoutPresenter.projects ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#18FFFFFF" />
+    </Style>
     <Style Selector="MenuItem">
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="FontSize" Value="13" />

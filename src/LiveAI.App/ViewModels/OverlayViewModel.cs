@@ -64,7 +64,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             CheckElevatedForeground();
             if (_host.Chat is DesktopChatBackend desktop && Session is { } session &&
-                !IsBusy && !IsDictating && !HasAttachments)
+                PendingProject == null && !IsBusy && !IsDictating && !HasAttachments)
                 desktop.CheckActiveChat(session.Id);
         };
         _isLocked = host.Settings.WindowLocked;
@@ -82,6 +82,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 ResetDictation();
             }
             IsConnected = false;
+            PendingProject = null;
             SelectedProject = null;
             OnChatSessionChanged(null);
             OnPropertyChanged(nameof(IsDesktopChat));
@@ -107,7 +108,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public bool IsDesktopChat => _host.Chat is DesktopChatBackend;
     public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
-    public bool CanNavigate => !IsDictating && !(IsDesktopChat && IsReplyPending);
+    public bool CanNavigate => PendingProject == null && !IsDictating && !(IsDesktopChat && IsReplyPending);
     private string ConnectingStatus => IsDesktopChat ? "Connecting to Codex Desktop…" : "Connecting to the browser…";
     private IChatDictation? RemoteDictation => _host.Chat as IChatDictation;
     private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
@@ -147,10 +148,15 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private IReadOnlyList<Choice> _promptChoices = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(PromptLabel))] private Choice? _selectedPrompt;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectLabel))] private ChatProject? _selectedProject;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProjectLabel), nameof(CanNavigate))]
+    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    private ChatProject? _pendingProject;
     [ObservableProperty] private string _conversationTitle = "";
-    public string ProjectLabel => T("Project - {0}", SelectedProject?.Name ?? T("None"));
+    public string ProjectLabel => T("Project - {0}", (PendingProject ?? SelectedProject)?.Name ?? T("None"));
     public string PromptLabel => T("Prompt - {0}", SelectedPrompt?.Label ?? T("None"));
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
+    [ObservableProperty] private string _modelLoadError = "";
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
     [ObservableProperty] private string _petState = "idle";
@@ -300,14 +306,21 @@ public sealed partial class OverlayViewModel : ObservableObject
             });
             history.ProjectsLoaded += (id, projects, error) => Post(() =>
             {
-                if (id == Session?.Id) ProjectsLoaded?.Invoke(projects, error);
+                if (id != Session?.Id) return;
+                _loadedProjects = projects;
+                _loadedProjectsProvider = Session.ProviderId;
+                ProjectsLoaded?.Invoke(projects, error);
             });
             history.ConversationTitleChanged += (id, title) => Post(() =>
             {
                 if (id == Session?.Id && !string.IsNullOrWhiteSpace(title)) ConversationTitle = title;
             });
         }
-        chat.OpeningFailed += message => Post(() => ShowError(message));
+        chat.OpeningFailed += message => Post(() =>
+        {
+            PendingProject = null;
+            ShowError(message);
+        });
         chat.SendFinished += (success, text, message) => Post(() =>
         {
             if (!success && IsDesktopChat && ComposerText.Length == 0) ComposerText = text;
@@ -342,7 +355,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         picker.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
         picker.ModelSelected += (success, message) => Post(() =>
         {
-            if (!success) ShowError(message);
+            if (success) return;
+            if (ModelState.Models.Count == 0) ModelLoadError = message;
+            ShowError(message);
         });
     }
 
@@ -374,6 +389,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void OnChatSessionChanged(ChatSession? session)
     {
         Session = session;
+        ModelLoadError = "";
         OnPropertyChanged(nameof(HasModelPicker));
         if (session is null)
         {
@@ -389,6 +405,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
         SelectedProject = session.Project;
+        PendingProject = null;
         ModelLabel = IsDesktopChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
@@ -413,10 +430,27 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public event Action<IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
     public event Action<IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
+    private IReadOnlyList<ChatProject> _loadedProjects = [];
+    private string? _loadedProjectsProvider;
+
+    /// <summary>Projects to show while a fresh list loads: only those last loaded for this chat site.</summary>
+    public IReadOnlyList<ChatProject> CachedProjects => _host.Chat is DesktopChatBackend desktop ? desktop.CachedProjects :
+        Session is { } session && session.ProviderId == _loadedProjectsProvider ? _loadedProjects : [];
 
     public void RefreshProjects()
     {
         if (Session is { } session) (_host.Chat as IChatHistory)?.RequestProjects(session.Id);
+    }
+
+    public void SwitchProject(ChatProject? project)
+    {
+        if (!CanNavigate || project == SelectedProject) return;
+        if (project == null) { SelectedProject = null; return; }
+        if (Session is not { } session || _host.Chat is not IChatHistory history) return;
+        // Immediately acknowledge the selection. Only the verified session can receive input.
+        PendingProject = project;
+        SetStatus(T("Loading conversation…"));
+        history.SwitchProject(session.Id, project);
     }
 
     public void RefreshRecentChats()
@@ -434,6 +468,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void OnModelStateChanged(string tabId, ModelPickerState state)
     {
         if (Session is not { } session || tabId != session.Id) return;
+        ModelLoadError = "";
         ModelState = state;
         var selected = state.Selected;
         ModelLabel = selected is null ? (IsDesktopChat ?
@@ -451,6 +486,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public void RefreshModelOptions()
     {
+        ModelLoadError = "";
         if (Session is { } tab) (_host.Chat as IModelPicker)?.RequestModelOptions(tab.Id);
     }
 
@@ -680,7 +716,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
         RevealRequested?.Invoke();
-        if (Session is not { } tab)
+        if (PendingProject != null || Session is not { } tab)
         {
             _dictationHeld = false;
             ShowError("Wait for the chat to be ready");
@@ -867,7 +903,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private async Task AddScreenshotAsync()
     {
         RevealRequested?.Invoke();
-        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
+        if (PendingProject != null || Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (!SelectedChatAccepts(Capability.ImageUpload)) { ShowError("This chat site does not accept screenshots"); return; }
         var source = ScreenshotSource ?? CaptureSources.Skip(1).FirstOrDefault();
         if (source is null) { ShowError("Select a screenshot source first"); return; }
@@ -879,7 +915,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError(T("Could not capture screenshot: {0}", error.Message));
             return;
         }
-        if (Session != tab) return;
+        if (PendingProject != null || Session != tab) return;
         if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; _addedPictures.Clear(); }
         AttachedCount++;
         _addedPictures.Add(screenshot);
@@ -947,14 +983,14 @@ public sealed partial class OverlayViewModel : ObservableObject
         RestoreFocusRequested?.Invoke();
     }
 
-    private bool CanSend() => Session is not null && !string.IsNullOrWhiteSpace(ComposerText);
+    private bool CanSend() => PendingProject == null && Session is not null && !string.IsNullOrWhiteSpace(ComposerText);
 
     private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
         byte[]? attachedPicture = null)
     {
         if (IsDesktopChat && IsReplyPending) { ShowError("Finish the current desktop reply first."); return; }
         text = text.Trim();
-        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
+        if (PendingProject != null || Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0) return;
 
         byte[]? screenshot = takenScreenshot;
@@ -974,7 +1010,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
 
-        if (Session != tab || (IsDesktopChat && IsReplyPending)) return;
+        if (PendingProject != null || Session != tab || (IsDesktopChat && IsReplyPending)) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);

@@ -12,7 +12,7 @@ internal interface ICodexAppTools : IAsyncDisposable
 }
 
 /// <summary>Single-reader MCP stdio client for the desktop session inherited by LiveAI.</summary>
-internal sealed class CodexAppTools(string node, string directory, string threadId) : ICodexAppTools
+internal sealed class CodexAppTools(string node, string directory, string threadId, string home) : ICodexAppTools
 {
     private Process? _server;
     private int _id;
@@ -31,7 +31,7 @@ internal sealed class CodexAppTools(string node, string directory, string thread
             .OrderByDescending(path => Version.TryParse(Path.GetFileName(path), out var version) ? version : null)
             .FirstOrDefault(path => File.Exists(Path.Combine(path, "server.mjs")) &&
                 File.Exists(Path.Combine(path, ".codex-plugin", "plugin.json")));
-        return folder == null ? null : new CodexAppTools(node, folder, id);
+        return folder == null ? null : new CodexAppTools(node, folder, id, home);
     }
 
     public async Task<JsonElement> CallAsync(string name, object arguments, CancellationToken token)
@@ -84,8 +84,28 @@ internal sealed class CodexAppTools(string node, string directory, string thread
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         var tools = await RpcAsync("tools/list", new { }, deadline.Token);
         var send = tools.Items("tools").FirstOrDefault(t => t.Str("name") == "send_message_to_thread");
-        return ModelIds(send.Prop("inputSchema").Prop("properties").Prop("model"));
+        var model = send.Prop("inputSchema").Prop("properties").Prop("model");
+        var ids = ModelIds(model);
+        if (ids.Count > 0 || model.Str("type") != "string") return ids;
+
+        // Some sessions expose a plain "Codex only" string parameter. Use the
+        // local host's visible models without touching another chat's composer.
+        try
+        {
+            await using var stream = File.OpenRead(Path.Combine(home, "models_cache.json"));
+            using var cache = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+            return CachedModelIds(cache.RootElement);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return [];
+        }
     }
+
+    internal static IReadOnlyList<string> CachedModelIds(JsonElement cache) =>
+        cache.Items("models").Where(m => m.Str("visibility") == "list")
+            .OrderBy(m => m.Num("priority") ?? double.MaxValue)
+            .Select(m => m.Str("slug")).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
 
     internal static IReadOnlyList<string> ModelIds(JsonElement model)
     {

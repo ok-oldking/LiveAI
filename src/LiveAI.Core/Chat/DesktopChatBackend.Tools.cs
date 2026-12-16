@@ -24,7 +24,7 @@ public sealed partial class DesktopChatBackend
         }
     }
 
-    private sealed record ToolChat(string Id, string Kind, string Title, ChatProject? Scope)
+    private sealed record ToolChat(string Id, string Kind, string Title, ChatProject? Scope, double UpdatedAt, string Model)
     {
         public string Project => Scope?.Name ?? "";
         public string Key => $"mcp:{Kind}:{Id}";
@@ -44,24 +44,47 @@ public sealed partial class DesktopChatBackend
         var token = _shutdown.Token;
         try
         {
-            var projects = ToolProjects(await _tools.CallAsync("list_projects", new { }, token));
-            _projects = projects;
+            if (filter == null || Environment.TickCount64 >= _projectsFreshUntil)
+            {
+                _toolProjects = ToolProjects(await _tools.CallAsync("list_projects", new { }, token));
+                CacheProjects(_target);
+            }
+            var projects = _toolProjects;
+            if (filter != null && !projects.Contains(filter)) return false;
             var threads = new Dictionary<string, ToolChat>();
             foreach (var source in new[] { "chatgpt", "codex" })
             {
+                if (filter != null && !source.Equals(filter.Source, StringComparison.OrdinalIgnoreCase)) continue;
                 var args = new Dictionary<string, object> { ["mode"] = "history", ["source"] = source, ["limit"] = 50 };
                 if (source == "codex") args["hostId"] = "local";
-                else if (filter?.Source == "ChatGPT" && projects.Contains(filter)) args["projectId"] = filter.Id;
-                var list = await _tools.CallAsync("list_threads", args, token);
-                foreach (var item in list.Items("threads"))
+                else if (filter?.Source == "ChatGPT") args["projectId"] = filter.Id;
+                // Codex history is host-wide, newest first. A quieter workspace
+                // may have no threads on the first page.
+                var cursors = new HashSet<string>();
+                while (true)
                 {
-                    var id = item.Str("id");
-                    if (id.Length == 0 || item.Str("kind") != source ||
-                        (source == "codex" && item.Str("hostId") != "local")) continue;
-                    var project = projects.FirstOrDefault(p => p.Source == (source == "codex" ? "Codex" : "ChatGPT")
-                        && p.Id == item.Str("projectId"));
-                    var chat = new ToolChat(id, source, item.Str("title", id), project);
-                    threads[chat.Key] = chat;
+                    var list = await _tools.CallAsync("list_threads", args, token);
+                    foreach (var item in list.Items("threads"))
+                    {
+                        var id = item.Str("id");
+                        if (id.Length == 0 || item.Str("kind") != source ||
+                            (source == "codex" && item.Str("hostId") != "local")) continue;
+                        var project = projects.FirstOrDefault(p => p.Source == (source == "codex" ? "Codex" : "ChatGPT")
+                            && p.Id == item.Str("projectId"));
+                        var chat = new ToolChat(id, source, item.Str("title", id), project,
+                            item.Num("updatedAt") ?? item.Num("createdAt") ?? 0, item.Str("model"));
+                        threads[chat.Key] = chat;
+                    }
+                    if (source != "codex" || filter?.Source != "Codex" || threads.Values.Any(c => c.Scope == filter)) break;
+                    var cursor = list.Str("nextCursor");
+                    if (cursor.Length == 0) break;
+                    if (!cursors.Add(cursor))
+                    {
+                        // Keep the pages already read instead of discarding the whole list.
+                        Log.Warning("The Codex app repeated a history page cursor; stopped paging.");
+                        break;
+                    }
+                    args["cursor"] = cursor;
                 }
             }
             // A project query narrows the history list, but the active chat still

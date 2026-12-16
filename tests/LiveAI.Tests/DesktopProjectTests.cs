@@ -10,19 +10,27 @@ public class DesktopProjectTests
     private sealed class Window : IDesktopChatWindow
     {
         public string Screen = "First";
+        public bool Empty;
+        public bool MixedMode;
+        public bool FailNavigation;
+        public int Reads;
         public List<string> Actions = [];
         private string _text = "";
         public IReadOnlyList<DesktopControl> Read()
         {
+            Reads++;
+            if (FailNavigation && Screen == "Existing") throw new InvalidOperationException();
             var nodes = new List<DesktopControl>
             {
                 new("doc", "document", Screen), new("new", "button", "New chat"),
                 new("games", "button", "New chat in Games"), new("section", "list", "Chats in Games"),
-                new("open", "button", "Existing"), new("pin", "button", "Pin chat"),
+                new("open", "button", "Existing", Current: Screen == "Existing"), new("pin", "button", "Pin chat"),
                 new("code", "button", "Start new chat in Games"),
                 new("other", "button", "Start new chat in Other"),
                 new("header", "banner", ""), new("main", "main", "")
             };
+            if (Empty) nodes.RemoveAll(n => n.Id is "open" or "pin");
+            if (MixedMode) nodes.RemoveAll(n => n.Id == "code");
             if (Screen == "Draft") nodes.Add(new("draft", "button", "Change project: Games"));
             if (Screen is "Existing" or "Generated title")
             {
@@ -33,6 +41,7 @@ public class DesktopProjectTests
                 ]);
             }
             nodes.Add(new(Screen, "composer", "Ask ChatGPT"));
+            if (MixedMode && Screen != "First") nodes.Add(new("permissions", "button", "Change permissions"));
             nodes.Add(new("send", "button", "Send", _text.Length > 0));
             return nodes;
         }
@@ -54,6 +63,66 @@ public class DesktopProjectTests
             _text = "";
         }
         public void Show() { }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task SwitchingProjectOpensTheLatestChatOrAnEmptyDraftWithoutSending(bool empty, bool mixedMode = false)
+    {
+        var window = new Window { Empty = empty, MixedMode = mixedMode };
+        await using var backend = new DesktopChatBackend(window)
+        {
+            OpeningPrompt = new ChatPrompt("default", "Default", "Unsent instructions")
+        };
+        var project = new ChatProject("games", "Games", "ChatGPT");
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connections = new List<bool>();
+        backend.ConnectionChanged += connections.Add;
+        backend.SessionChanged += session =>
+        {
+            if (session?.Title == "First")
+            {
+                connections.Clear();
+                backend.SwitchProject(session.Id, project);
+            }
+            else if (session != null) opened.TrySetResult(session);
+        };
+        backend.OpeningFailed += error => opened.TrySetException(new Exception(error));
+        backend.Start();
+        var result = await opened.Task.WaitAsync(Timeout);
+        Assert.Equal(project, result.Project);
+        Assert.Equal(empty ? "" : "Existing", result.Title);
+        Assert.Equal(empty ? 0 : 2, result.History!.Count);
+        Assert.Equal([empty ? "games" : "open"], window.Actions);
+        Assert.DoesNotContain(false, connections);
+        Assert.Equal(3, window.Reads); // initial session, sidebar, destination
+    }
+
+    [Fact]
+    public async Task FailedProjectSwitchKeepsConnectionAndAllowsRetryFromTheSameSession()
+    {
+        var window = new Window { FailNavigation = true };
+        await using var backend = new DesktopChatBackend(window);
+        var ready = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SessionChanged += session => { if (session != null) ready.TrySetResult(session); };
+        backend.OpeningFailed += _ => failure.TrySetResult();
+        backend.Start();
+        var initial = await ready.Task.WaitAsync(Timeout);
+        var project = Assert.Single(backend.CachedProjects, p => p.Source == "ChatGPT");
+        ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SwitchProject(initial.Id, project);
+        await failure.Task.WaitAsync(Timeout);
+        Assert.Equal(initial.Id, backend.CurrentSessionId);
+        Assert.True(backend.Connection.Connected);
+        Assert.False(backend.Connection.Connecting);
+        window.FailNavigation = false;
+        window.Screen = "First";
+        backend.SwitchProject(initial.Id, project);
+        Assert.Equal(project, (await ready.Task.WaitAsync(Timeout)).Project);
     }
 
     [Theory]
@@ -83,6 +152,7 @@ public class DesktopProjectTests
         Assert.Equal("First", initial.Title);
         backend.RequestProjects(initial.Id);
         var matches = (await projects.Task.WaitAsync(Timeout)).Where(p => p.Matches(" gAmE ")).ToList();
+        Assert.Equal(1, window.Reads);
         Assert.Equal(2, matches.Count);
         var games = matches.Single(p => p.Source == "ChatGPT");
         backend.RequestRecentChats(initial.Id, games);

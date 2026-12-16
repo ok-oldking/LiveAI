@@ -35,9 +35,17 @@ internal sealed class DesktopChatPage
     public string DocumentTitle { get; init; } = "";
     public string? DraftProject { get; init; }
     public string ConversationTitle => DraftProject == null ? Title : "";
-    public ChatProject? Project => DraftProject != null
-        ? Chats.FirstOrDefault(c => c.StartsChat && c.Project == DraftProject && c.Scope?.Source == Mode)?.Scope
-        : Chats.FirstOrDefault(c => c.IsCurrent && c.Title == Title)?.Scope;
+    public ChatProject? Project
+    {
+        get
+        {
+            if (DraftProject == null) return Chats.FirstOrDefault(c => c.IsCurrent && c.Title == Title)?.Scope;
+            // The composer can run Codex inside a ChatGPT project. Prefer the
+            // explicit sidebar scope, using the composer only to disambiguate.
+            var matches = Chats.Where(c => c.StartsChat && c.Project == DraftProject).ToList();
+            return matches.Count == 1 ? matches[0].Scope : matches.FirstOrDefault(c => c.Scope?.Source == Mode)?.Scope;
+        }
+    }
     public required string Mode { get; init; }
     public string? Dictate { get; init; }
     public DesktopControl? ModelButton { get; init; }

@@ -29,6 +29,7 @@ public partial class OverlayWindow : Window
     private sealed record ResizeDrag(PixelPoint Start, double Width, double Height, bool Horizontal, bool Vertical);
     private ResizeDrag? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
+    private readonly ObservableCollection<MenuItem> _modelItems = [];
     private readonly ObservableCollection<MenuItem> _recentItems = [];
     private readonly MenuFlyout RecentMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
@@ -62,7 +63,7 @@ public partial class OverlayWindow : Window
         vm.RestoreFocusRequested += () => { if (IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(OverlayViewModel.ModelState)) BuildModelMenu();
+            if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) { ScrollReplyToEnd(); FollowVoice(); }
             else if (e.PropertyName is nameof(OverlayViewModel.ReadingProgress) or nameof(OverlayViewModel.IsReading))
@@ -89,6 +90,7 @@ public partial class OverlayWindow : Window
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
         WirePickers();
         ModelButton.Flyout = ModelMenu;
+        ModelMenu.ItemsSource = _modelItems;
         RecentButton.Flyout = RecentMenu;
         RecentMenu.ItemsSource = _recentItems;
         RecentMenu.Opening += (_, _) =>
@@ -460,11 +462,11 @@ public partial class OverlayWindow : Window
     private void BuildModelMenu()
     {
         if (ModelMenu is null) return;
-        ModelMenu.Items.Clear();
+        _modelItems.Clear();
         var state = _vm.ModelState;
         if (state.Models.Count == 0)
         {
-            ModelMenu.Items.Add(new MenuItem { Header = T("Loading models…"), IsEnabled = false });
+            _modelItems.Add(new MenuItem { Header = T(_vm.ModelLoadError.Length > 0 ? _vm.ModelLoadError : "Loading models…"), IsEnabled = false });
             return;
         }
         foreach (var model in state.Models)
@@ -493,7 +495,7 @@ public partial class OverlayWindow : Window
                 }
             }
             else item.Click += (_, _) => _vm.SelectModel(model.Id, "");
-            ModelMenu.Items.Add(item);
+            _modelItems.Add(item);
         }
     }
 
