@@ -206,13 +206,35 @@ public class DesktopChatTests
     private sealed class UploadWindow : Window, IDesktopImageUpload
     {
         public byte[][] Contents = [];
+        public bool MenuUnavailable;
+        public int AttachAttempts;
 
         public Task AttachAsync(string editorId, IReadOnlyList<string> files, CancellationToken token)
         {
+            AttachAttempts++;
             Files = files.ToArray();
             Contents = Files.Select(File.ReadAllBytes).ToArray();
+            if (MenuUnavailable) throw new InvalidOperationException();
             return Task.CompletedTask;
         }
+    }
+
+    [Fact]
+    public async Task UnavailablePasteMenuDoesNotReplayUploadOrSendTextAlone()
+    {
+        var window = new UploadWindow { MenuUnavailable = true };
+        await using (var backend = new DesktopChatBackend(window))
+        {
+            var session = await Connect(backend);
+            var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            backend.SendFinished += (ok, _, _) => sent.TrySetResult(ok);
+            backend.RequestSend(new(session.Id, Question, [[1, 2, 3]]));
+            Assert.False(await sent.Task.WaitAsync(Timeout));
+        }
+        Assert.Equal(1, window.AttachAttempts);
+        Assert.Equal(0, window.Writes);
+        Assert.Equal(0, window.Clicks);
+        Assert.False(File.Exists(Assert.Single(window.Files)));
     }
 
     [Theory]

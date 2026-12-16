@@ -129,9 +129,10 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
                         if (text?.RangeFromChild(element) is { } range)
                             styles[id] = (name, ReadStyle(range));
                     }
-                    catch (Exception error) when (error is COMException or ArgumentException)
+                    catch (Exception error) when (error is COMException or ArgumentException or InvalidOperationException)
                     {
-                        // A streaming run may have been replaced. Retry its style next poll.
+                        // Navigation or streaming can detach a run before RangeFromChild.
+                        // Keep its text and retry the optional styling on the next poll.
                     }
                 }
                 style = styles.GetValueOrDefault(id).Style;
@@ -230,29 +231,71 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
         // the top-level window, without a separate renderer HWND.
         if (renderer == 0) renderer = _window;
         var iid = typeof(IAccessible).GUID;
-        const int client = -4, pushButton = 43, menuItem = 12, radioButton = 45, menuButton = 57;
+        const int client = -4;
         if (renderer == 0 || AccessibleObjectFromWindow(renderer, client, ref iid, out var accessible) < 0)
             throw new InvalidOperationException();
+        // Chromium may return the previous popup's backdrop on the first hit
+        // test. Retry only the lookup, never the default action.
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(80);
+            if (FindAccessibleControl(accessible, button) is not { } match) continue;
+            if (button.CurrentName != button.CachedName || button.CurrentIsEnabled == 0) break;
+            match.accDoDefaultAction(0);
+            return;
+        }
+        throw new InvalidOperationException("The desktop button is no longer visible.");
+    }
+
+    private static IAccessible? FindAccessibleControl(IAccessible root, IUIAutomationElement button)
+    {
+        const int pushButton = 43, menuItem = 12, radioButton = 45, menuButton = 57;
         var rect = button.CurrentBoundingRectangle;
+        if (rect.right <= rect.left || rect.bottom <= rect.top || button.CurrentIsEnabled == 0) return null;
         var x = (rect.left + rect.right) / 2;
         var y = (rect.top + rect.bottom) / 2;
+        var name = button.CachedName;
+        var menu = button.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) is "menuitem";
+        bool Matches(IAccessible candidate)
+        {
+            var role = candidate.get_accRole(0);
+            if (role is not (pushButton or menuItem or radioButton or menuButton) ||
+                (menu && role is not menuItem) || candidate.get_accName(0) != name) return false;
+            candidate.accLocation(out var left, out var top, out var width, out var height, 0);
+            return Math.Abs(left - rect.left) <= 2 && Math.Abs(top - rect.top) <= 2 &&
+                Math.Abs(left + width - rect.right) <= 2 && Math.Abs(top + height - rect.bottom) <= 2;
+        }
+
         // The center may be an icon or the text inside the button.
+        var accessible = root;
         for (int i = 0; i < 10 && accessible.accHitTest(x, y) is IAccessible child; i++)
             accessible = child;
         for (int i = 0; i < 6; i++)
         {
-            if (accessible.get_accRole(0) is pushButton or menuItem or radioButton or menuButton && accessible.get_accName(0) == button.CurrentName)
-            {
-                accessible.accLocation(out var left, out var top, out var width, out var height, 0);
-                if (Math.Abs(left - rect.left) > 2 || Math.Abs(top - rect.top) > 2 ||
-                    Math.Abs(left + width - rect.right) > 2 || Math.Abs(top + height - rect.bottom) > 2) break;
-                accessible.accDoDefaultAction(0);
-                return;
-            }
+            if (Matches(accessible)) return accessible;
             if (accessible.accParent is not IAccessible parent) break;
             accessible = parent;
         }
-        throw new InvalidOperationException("The desktop button is no longer visible.");
+
+        // Electron can return a transparent group for the entire client area.
+        // Follow overlapping branches inside this renderer to the exact menu item.
+        if (!menu || button.CurrentIsOffscreen != 0) return null;
+        int budget = 256;
+        IAccessible? FindMenuItem(IAccessible parent, int depth)
+        {
+            if (depth == 0) return null;
+            var count = parent.accChildCount;
+            for (int i = 1; i <= count && budget-- > 0; i++)
+            {
+                if (parent.get_accChild(i) is not IAccessible item) continue;
+                item.accLocation(out var left, out var top, out var width, out var height, 0);
+                if (x < left || x >= left + width || y < top || y >= top + height) continue;
+                if (Matches(item)) return item;
+                if (FindMenuItem(item, depth - 1) is { } found) return found;
+            }
+            return null;
+        }
+        return FindMenuItem(root, 16);
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
