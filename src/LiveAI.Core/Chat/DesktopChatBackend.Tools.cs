@@ -126,8 +126,12 @@ public sealed partial class DesktopChatBackend
             page.Messages.LastOrDefault(m => m.IsUser) is not { } question) return false;
         var visible = Normalize(question.Text);
         var expected = Normalize(history.Question);
-        return visible.Length > 0 && Normalize(reply.Text) == Normalize(history.Answer) &&
-            (expected == visible || expected.StartsWith(visible + "\n\n[User attached ", StringComparison.Ordinal));
+        if (visible.Length == 0 || (!MatchesQuestion(visible, expected) &&
+            !expected.StartsWith(visible + "\n\n[User attached ", StringComparison.Ordinal))) return false;
+        // The accessibility tree may expose the rendered label instead of Markdown.
+        var answer = Normalize(reply.Text);
+        return answer == Normalize(history.Answer) ||
+            answer == Normalize(DesktopReply.Format(new ChatMessage("assistant", history.Answer)).Text);
     }
 
     private ToolChat? IdentifyVisible(DesktopChatPage page)
@@ -138,14 +142,14 @@ public sealed partial class DesktopChatBackend
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    private async Task<ToolChat?> MatchActiveAsync(DesktopChatPage page)
+    private async Task<(ToolChat Chat, ToolHistory History)?> MatchActiveAsync(DesktopChatPage page)
     {
         var candidate = IdentifyVisible(page);
         if (candidate == null) return null;
         try
         {
-            var history = await ReadToolAsync(candidate, _shutdown.Token, 1);
-            if (MatchesHistory(page, candidate, history)) return candidate;
+            var history = await ReadToolAsync(candidate, _shutdown.Token);
+            if (MatchesHistory(page, candidate, history)) return (candidate, history);
         }
         catch (Exception) when (!_shutdown.IsCancellationRequested)
         {
@@ -163,7 +167,8 @@ public sealed partial class DesktopChatBackend
             if (!before.Idle) throw new ChatError(Busy);
             // ChatGPT history may lag the window. Only observe an already open,
             // independently verified chat. Never navigate or send via the UI here.
-            var visible = chat.Kind == "chatgpt" ? TryRead() : null;
+            var active = _followWindow ? Current(request.SessionId) : null;
+            var visible = chat.Kind == "chatgpt" ? active ?? TryRead() : null;
             if (visible != null && (IdentifyVisible(visible)?.Key != chat.Key || !MatchesHistory(visible, chat, before)))
                 visible = null;
             var args = chat.Arguments();
@@ -179,24 +184,33 @@ public sealed partial class DesktopChatBackend
             while (started.Elapsed < TimeSpan.FromMinutes(10))
             {
                 await Task.Delay(1000, token);
+                ChatMessage? completed = null;
                 if (visible != null && TryRead() is { } page && visible.Editor == page.Editor &&
                     page.LastUserId != null && page.LastUserId != visible.LastUserId &&
                     IdentifyVisible(page)?.Key == chat.Key && MatchesRequest(page, request) &&
                     page.ReplyComplete && page.Stop == null && page.Messages.LastOrDefault() is { IsUser: false } reply)
+                    completed = reply;
+                // Prefer Markdown from this turn when history has caught up. Keep
+                // the verified window response available when history is delayed.
+                ToolHistory? current;
+                try { current = await ReadToolAsync(chat, token, 1); }
+                catch (Exception) when (completed != null && !token.IsCancellationRequested) { current = null; }
+                if (completed != null && (current == null || current.Turn.Length == 0 || current.Turn == before.Turn ||
+                    current.Status != "completed" || current.Answer.Length == 0 || current.Question.Length == 0))
                 {
                     if (opening) return;
-                    ResponseChanged?.Invoke("", reply.Text);
+                    PublishReply(completed);
                     ResponseFinished?.Invoke(true, "");
                     return;
                 }
-                var current = await ReadToolAsync(chat, token, 1);
+                if (current == null) throw new ChatError(ToolError);
                 if (current.Turn.Length == 0 || current.Turn == before.Turn) continue;
                 if (current.Question.Length == 0) continue;
                 if (Normalize(current.Question) != Normalize(request.Text)) throw new ChatError(Changed);
                 if (current.Answer != last)
                 {
                     last = current.Answer;
-                    if (!opening) ResponseChanged?.Invoke("", last);
+                    if (!opening) PublishReply(new ChatMessage("assistant", last));
                 }
                 if (current.Status is "failed" or "interrupted") throw new ChatError(ToolError);
                 if (current.Status != "completed" || last.Length == 0) continue;

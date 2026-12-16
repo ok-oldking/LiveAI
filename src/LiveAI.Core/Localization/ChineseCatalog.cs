@@ -38,7 +38,7 @@ public static class ChineseCatalog
         ["Type or use local dictation. Use Recent chats to choose a desktop project or chat."] =
             "可键入文字或使用本地语音识别。在“最近的对话”中选择桌面项目或对话。",
         ["Open a chat in Codex Desktop and reconnect."] = "请在 Codex 桌面版中打开对话并重新连接。",
-        ["The desktop chat changed. Reconnect before sending."] = "桌面对话已切换，发送前请重新连接。",
+        ["The desktop chat changed. Check the active conversation before retrying."] = "桌面对话已切换，请确认当前对话后再试。",
         ["Finish the current desktop reply first."] = "请等待桌面应用完成当前回复。",
         ["Clear the desktop draft and attachments before sending."] = "请先清空桌面应用中的草稿和附件。",
         ["Expand the desktop sidebar and try again."] = "请展开桌面应用侧边栏并重试。",
@@ -67,6 +67,7 @@ public static class ChineseCatalog
         ["Hide the overlay when idle"] = "空闲时隐藏悬浮窗",
         ["Lock position"] = "锁定位置",
         ["Copy code"] = "复制代码",
+        ["Wrap code"] = "代码自动换行",
         ["Copied"] = "已复制",
         ["Remove this screenshot"] = "移除这张截图",
         ["Picture"] = "图片",

@@ -1,11 +1,17 @@
 namespace LiveAI.Core.Chat;
 
+public readonly record struct DesktopTextStyle(bool Inline = false, bool Bold = false, bool Italic = false,
+    bool Code = false, int? CodeColor = null);
+
 /// <summary>Controls in accessibility tree order. Id identifies a live control, never a screen coordinate.</summary>
-public sealed record DesktopControl(string Id, string Role, string Name, bool Enabled = true, bool Current = false, bool Collapsed = false);
+public sealed record DesktopControl(string Id, string Role, string Name, bool Enabled = true, bool Current = false,
+    bool Collapsed = false, DesktopTextStyle Style = default);
 
 public interface IDesktopChatWindow
 {
     IReadOnlyList<DesktopControl> Read();
+    // Optional fast path for an idle connection. False requests a full snapshot.
+    bool IsCurrent(string document, string editor) => false;
     string Draft(string editorId);
     Task SetDraftAsync(string editorId, string text, CancellationToken token);
     void Invoke(string buttonId);
@@ -26,6 +32,7 @@ internal sealed class DesktopChatPage
 {
     public required string Editor { get; init; }
     public required string Title { get; init; }
+    public string DocumentTitle { get; init; } = "";
     public string? DraftProject { get; init; }
     public string ConversationTitle => DraftProject == null ? Title : "";
     public ChatProject? Project => DraftProject != null
@@ -83,6 +90,7 @@ internal sealed class DesktopChatPage
         var page = new DesktopChatPage
         {
             Editor = nodes[editor].Id,
+            DocumentTitle = title,
             Dictate = actions.FirstOrDefault(n => n.Name is "Dictate" or "听写" or "语音输入")?.Id,
             ModelButton = model,
             ModelLabel = modelName,
@@ -150,12 +158,17 @@ internal sealed class DesktopChatPage
     private void ReadMessages(List<DesktopControl> body)
     {
         string? role = null;
-        var lines = new List<string>();
+        var content = new List<DesktopControl>();
         void Finish()
         {
-            if (role != null && lines.Count > 0)
-                Messages.Add(new ChatMessage(role, string.Join("\n", lines)));
-            lines.Clear();
+            if (role != null && content.Count > 0)
+            {
+                var message = role == "user"
+                    ? new ChatMessage("user", string.Concat(content.Select(n => n.Style.Inline ? n.Name : "\n" + n.Name)).Trim())
+                    : DesktopReply.FromWindow(content);
+                if (message.Text.Length > 0) Messages.Add(message);
+            }
+            content.Clear();
             role = null;
         }
         foreach (var node in body)
@@ -181,9 +194,16 @@ internal sealed class DesktopChatPage
             }
             else if (role == "user" && node.Role == "button" && name is "Copy message" or "复制消息")
                 Finish();
+            else if (role == "assistant" && node.Role == "button" && name is "Copy code" or "复制代码")
+                content.Add(node with { Role = "code-start" });
+            else if (role == "assistant" && node.Role is "listitem" or "row" or "columnheader" or "gridcell" or "cell"
+                     or "resource-card" or "changes-card" or "mention")
+                content.Add(node);
+            else if (role == "assistant" && node.Role == "description" && node.Style.Code)
+                content.Add(node);
             else if (role != null && node.Role is "description" or "heading" && name.Length > 0 &&
                      name is not ("Latest response" or "最新回复"))
-                lines.Add(name);
+                content.Add(node);
         }
         Finish();
     }

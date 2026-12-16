@@ -11,6 +11,8 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
 {
     private IUIAutomation? _automation;
     private readonly Dictionary<string, IUIAutomationElement> _controls = new();
+    private Dictionary<string, (string Text, DesktopTextStyle Style)> _styles = [];
+    private IUIAutomationElement? _document;
     private nint _window;
 
     private static nint FindWindow()
@@ -49,9 +51,21 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
         }
     }
 
+    public bool IsCurrent(string document, string editor)
+    {
+        try
+        {
+            // Reading live properties also detects a detached editor after navigation.
+            return _document?.CurrentName == document && _controls.TryGetValue(editor, out var element)
+                && element.CurrentName == element.CachedName;
+        }
+        catch (COMException) { return false; }
+    }
+
     private IReadOnlyList<DesktopControl> Snapshot()
     {
         _controls.Clear();
+        _document = null;
         if (_window == 0 || !Native.IsWindow(_window)) _window = FindWindow();
         if (_window == 0) return [];
         var automation = _automation ??= new CUIAutomation8();
@@ -64,13 +78,21 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
             cache.AddProperty(property);
         var elements = root.FindAllBuildCache(TreeScope.TreeScope_Descendants, automation.CreateTrueCondition(), cache);
         var result = new List<DesktopControl>();
+        var styles = new Dictionary<string, (string Text, DesktopTextStyle Style)>();
+        IUIAutomationElement? document = null;
+        IUIAutomationTextPattern? text = null;
+        bool inThread = false;
         var count = elements.Length;
         for (var i = 0; i < count; i++)
         {
             var element = elements.GetElement(i);
             var role = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) as string;
             if (role == "textbox" && element.CachedClassName?.StartsWith("ProseMirror") == true) role = "composer";
+            if (role == "document") { document = element; text = null; }
+            if (role == "main") { inThread = true; _document = document; }
+            if (role == "composer") inThread = false;
             if (role is not ("button" or "composer" or "main" or "document" or "heading" or "description"
+                or "row" or "columnheader" or "gridcell" or "cell"
                 or "progressbar" or "menuitem" or "menuitemradio" or "banner" or "list" or "listitem" or "group" or "status")) continue;
             if (element.GetCachedPropertyValue(UIA_PropertyIds.UIA_RuntimeIdPropertyId) is not int[] runtimeId)
                 continue;
@@ -84,9 +106,57 @@ public sealed partial class WindowsCodexWindow : IDesktopChatWindow, IDesktopIma
                 current = role == "menuitemradio" ? aria?.Contains("checked=true") == true :
                     aria?.Contains("current=page") == true;
             }
-            result.Add(new DesktopControl(id, role, element.CachedName ?? "", element.CachedIsEnabled != 0, current, collapsed));
+            var name = element.CachedName ?? "";
+            if (inThread && role == "button")
+            {
+                var css = element.CachedClassName ?? "";
+                if (css.Contains("group-hover/turn-diff-header:")) role = "changes-card";
+                else if (css.Contains("peer/resource-card")) role = "resource-card";
+                else if (css.Contains("InlineMentionFocusRing")) role = "mention";
+            }
+            DesktopTextStyle style = default;
+            if (inThread && role == "description" && name.Length > 0 && document != null)
+            {
+                // Text attributes require cross-process calls. Reuse unchanged runs
+                // while polling, and discard entries that left the current document.
+                if (_styles.TryGetValue(id, out var previous) && previous.Text == name)
+                    styles[id] = previous;
+                else
+                {
+                    try
+                    {
+                        text ??= document.GetCurrentPattern(UIA_PatternIds.UIA_TextPatternId) as IUIAutomationTextPattern;
+                        if (text?.RangeFromChild(element) is { } range)
+                            styles[id] = (name, ReadStyle(range));
+                    }
+                    catch (Exception error) when (error is COMException or ArgumentException)
+                    {
+                        // A streaming run may have been replaced. Retry its style next poll.
+                    }
+                }
+                style = styles.GetValueOrDefault(id).Style;
+            }
+            result.Add(new DesktopControl(id, role, name, element.CachedIsEnabled != 0, current, collapsed, style));
         }
+        _styles = styles;
         return result;
+    }
+
+    private static DesktopTextStyle ReadStyle(IUIAutomationTextRange range)
+    {
+        var bold = range.GetAttributeValue(UIA_TextAttributeIds.UIA_FontWeightAttributeId) is int weight && weight >= 600;
+        var italic = range.GetAttributeValue(UIA_TextAttributeIds.UIA_IsItalicAttributeId) is true;
+        var font = range.GetAttributeValue(UIA_TextAttributeIds.UIA_FontNameAttributeId) as string;
+        var code = font is "Consolas" or "Cascadia Code" or "Courier New" ||
+            font?.Contains("Mono", StringComparison.OrdinalIgnoreCase) == true;
+        // UI Automation reports COLORREF in BGR order.
+        int? color = code && range.GetAttributeValue(UIA_TextAttributeIds.UIA_ForegroundColorAttributeId) is int bgr
+            ? ((bgr & 255) << 16) | (bgr & 0xff00) | ((bgr >> 16) & 255) : null;
+        // Read attributes before extending the range into a different color/font.
+        // A preceding newline distinguishes a real break from inline styling.
+        var inline = range.MoveEndpointByUnit(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start,
+            TextUnit.TextUnit_Character, -1) != 0 && range.GetText(1) is not ("\n" or "\r");
+        return new DesktopTextStyle(inline, bold, italic, code, color);
     }
 
     private IUIAutomationValuePattern Editor(string id) =>

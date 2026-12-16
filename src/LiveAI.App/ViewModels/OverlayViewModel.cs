@@ -26,7 +26,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private readonly AppHost _host;
     private readonly DispatcherTimer _addedScreenshotTimer;
-    private readonly DispatcherTimer _elevationTimer;
+    private readonly DispatcherTimer _desktopTimer;
 
     // Dictation
     private string? _dictationTabId;
@@ -59,8 +59,14 @@ public sealed partial class OverlayViewModel : ObservableObject
         CaptureSources.Add(NoScreenshotSource());
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
         _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
-        _elevationTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _elevationTimer.Tick += (_, _) => CheckElevatedForeground();
+        _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _desktopTimer.Tick += (_, _) =>
+        {
+            CheckElevatedForeground();
+            if (_host.Chat is DesktopChatBackend desktop && Session is { } session &&
+                !IsBusy && !IsDictating && !HasAttachments)
+                desktop.CheckActiveChat(session.Id);
+        };
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
         RefreshPrompts();
@@ -207,7 +213,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
         _host.Platform.Hotkeys.Start();
         _host.Chat.Start();
-        _elevationTimer.Start();
+        _desktopTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
         SetStatus(T(ConnectingStatus));
@@ -312,6 +318,15 @@ public sealed partial class OverlayViewModel : ObservableObject
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
         });
+        chat.ResponseHtmlChanged += (html, links) => Post(() =>
+        {
+            ReplyHtml = html;
+            if (!links.SequenceEqual(Links))
+            {
+                Links.Clear();
+                foreach (var link in links) Links.Add(link);
+            }
+        });
         chat.ResponseFinished += (success, message) => Post(() =>
         {
             if (success && chat is not IWebChatFeatures && _host.UsesLocalVoice) _host.Voice.Update(ReplyText, true);
@@ -336,15 +351,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         void Post(Action action) => Dispatcher.UIThread.Post(() =>
         {
             if (ReferenceEquals(_host.Chat, web)) action();
-        });
-        web.ResponseHtmlChanged += (html, links) => Post(() =>
-        {
-            ReplyHtml = html;
-            if (!links.SequenceEqual(Links))
-            {
-                Links.Clear();
-                foreach (var link in links) Links.Add(link);
-            }
         });
         web.LocalVoiceUpdated += (text, final) => Post(() => _host.Voice.Update(text, final));
         web.LocalVoiceAnnouncement += message => Post(() => _host.Voice.Announce(T(message)));

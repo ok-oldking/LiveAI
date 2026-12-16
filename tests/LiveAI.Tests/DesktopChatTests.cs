@@ -98,6 +98,31 @@ public class DesktopChatTests
     }
 
     [Fact]
+    public async Task FollowsVisibleConversationWithoutSendingAnOpeningPromptOrReplayingStaleInput()
+    {
+        var window = new Window();
+        await using var backend = new DesktopChatBackend(window)
+        {
+            OpeningPrompt = new ChatPrompt("default", "Default", "Unsent instructions")
+        };
+        var previous = await Connect(backend);
+        var switched = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SessionChanged += session => { if (session != null) switched.TrySetResult(session); };
+        window.Editor = "new chat editor";
+        window.Text = "desktop draft";
+        backend.CheckActiveChat(previous.Id);
+        var current = await switched.Task.WaitAsync(Timeout);
+        Assert.NotEqual(previous.Id, current.Id);
+        var send = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SendFinished += (ok, _, _) => send.TrySetResult(ok);
+        backend.RequestSend(new(previous.Id, Question, []));
+        Assert.False(await send.Task.WaitAsync(Timeout));
+        Assert.Equal("desktop draft", window.Text);
+        Assert.Equal(0, window.Writes);
+        Assert.Equal(0, window.Clicks);
+    }
+
+    [Fact]
     public async Task AttachesWithoutTypingAndExposesProjectChatsButNotArchiveActions()
     {
         var settings = new AppSettings { DefaultProvider = DesktopChatBackend.Id };
@@ -217,6 +242,8 @@ public class DesktopChatTests
         public int Sends;
         public int Polls;
         public bool LostReceipt;
+        public string OldReply = "Old reply";
+        public string NewReply = "New reply";
         public JsonElement Sent;
         public Task<IReadOnlyList<string>> ListModelsAsync(CancellationToken token) =>
             Task.FromResult<IReadOnlyList<string>>(["gpt-one", "gpt-two"]);
@@ -245,7 +272,7 @@ public class DesktopChatTests
                             {
                                 new { type = "userMessage", content = new[] { new { type = "text", text = Question } } },
                                 new { type = "commandExecution", text = "hidden" },
-                                new { type = "agentMessage", text = fresh ? "New reply" : "Old reply" }
+                                new { type = "agentMessage", text = fresh ? NewReply : OldReply }
                             } }
                         }
                     };
@@ -262,6 +289,76 @@ public class DesktopChatTests
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task FormatsCodexHistoryAndLiveRepliesWhileKeepingSpeechPlain()
+    {
+        var tools = new Tools { OldReply = "## Heading\n\n**Old** reply", NewReply = "New *reply* with `code`" };
+        await using var backend = new DesktopChatBackend(new Window { HideWindow = true }, tools);
+        var initial = await Connect(backend);
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backend.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        backend.OpenRecentChat(initial.Id, new RecentChat("Shared name", "mcp:codex:codex", [], false));
+        var session = await opened.Task.WaitAsync(Timeout);
+        var history = session.History!;
+        Assert.Equal(Question, history[0].Text);
+        Assert.Empty(history[0].Html);
+        Assert.Equal("Heading\nOld reply", history[1].Text);
+        Assert.Contains("<h2>Heading</h2>", history[1].Html);
+        Assert.Contains("<strong>Old</strong>", history[1].Html);
+
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string text = "", html = "";
+        backend.ResponseChanged += (_, value) => text = value;
+        backend.ResponseHtmlChanged += (value, _) => html = value;
+        backend.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        backend.RequestSend(new(session.Id, Question, []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("New reply with code", text);
+        Assert.Contains("<em>reply</em> with <code>code</code>", html);
+    }
+
+    private sealed class VisibleChat(Tools tools) : IDesktopChatWindow
+    {
+        public IReadOnlyList<DesktopControl> Read() =>
+        [
+            new("doc", "document", "Shared name"),
+            new("main", "main", ""),
+            new(tools.Sends == 0 ? "previous" : "latest", "heading", "You said:"),
+            new("question", "description", Question),
+            new("time", "description", "10:50 AM"),
+            new("a", "heading", "ChatGPT said:"),
+            new("answer", "description", tools.Sends == 0 ? "Old reply" : "New reply"),
+            new("copy", "button", "Copy"),
+            new("editor", "composer", "Ask ChatGPT")
+        ];
+
+        public string Draft(string editorId) => "";
+        public Task SetDraftAsync(string editorId, string text, CancellationToken token) => throw new InvalidOperationException();
+        public void Invoke(string buttonId) => throw new InvalidOperationException();
+        public void Show() => throw new InvalidOperationException();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VerifiedVisibleChatUsesMarkdownWhenSyncedAndWindowWhenHistoryLags(bool synced)
+    {
+        var tools = new Tools { OldReply = "**Old** reply", NewReply = "**New** reply", Polls = synced ? 1 : 0 };
+        await using var backend = new DesktopChatBackend(new VisibleChat(tools), tools);
+        var session = await Connect(backend);
+        Assert.Contains("<strong>Old</strong>", session.History!.Last().Html);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string text = "", html = "";
+        backend.ResponseChanged += (_, value) => text = value;
+        backend.ResponseHtmlChanged += (value, _) => html = value;
+        backend.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        backend.RequestSend(new(session.Id, Question, []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("New reply", text);
+        Assert.Equal(synced, html.Contains("<strong>New</strong>"));
+        Assert.Equal(1, tools.Sends);
     }
 
     [Theory]
@@ -298,6 +395,8 @@ public class DesktopChatTests
             Assert.True(await chosen.Task.WaitAsync(Timeout));
         }
         window.HideWindow = false;
+        // Explicitly selected MCP threads stay pinned to their background target.
+        backend.CheckActiveChat(selected.Id);
         var replies = new List<string>();
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         backend.SendFinished += (ok, _, _) => { if (!ok) done.TrySetResult(false); };

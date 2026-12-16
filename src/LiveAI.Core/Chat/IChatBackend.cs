@@ -23,6 +23,7 @@ public interface IChatBackend : IAsyncDisposable
     event Action<string>? OpeningFailed;
     event Action<bool, string, string>? SendFinished;
     event Action<string, string>? ResponseChanged;
+    event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
     event Action<bool, string>? ResponseFinished;
 }
 
@@ -54,7 +55,7 @@ public interface IChatDictation
     event Action<bool, string, string>? DictationFinished;
 }
 
-/// <summary>Optional remote composer and rich reply features of a chat website.</summary>
+/// <summary>Optional remote composer and voice features of a chat website.</summary>
 public interface IWebChatFeatures : IChatDictation
 {
     void RequestAddScreenshot(string sessionId, byte[] webp);
@@ -62,7 +63,6 @@ public interface IWebChatFeatures : IChatDictation
     void RequestClearAttachments(string sessionId);
     void RequestStopReading();
 
-    event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
     event Action<string, bool>? LocalVoiceUpdated;
     event Action<string>? LocalVoiceAnnouncement;
     event Action<string>? ReadingStarted;

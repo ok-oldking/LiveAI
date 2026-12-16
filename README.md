@@ -81,6 +81,21 @@ as administrator too (LiveAI warns when this happens).
    sending a prompt. **Right Alt** includes a screenshot with dictation by default.
    Typed desktop prompts capture nothing automatically.
 
+**Following Codex Desktop.** When connected to the open desktop chat, LiveAI follows
+conversation switches while idle. It waits for dictation, active replies, speech
+and staged screenshots. Switching this way sends no opening prompt. A message
+interrupted by a switch is never automatically resent. Selecting an MCP thread
+from Recent chats keeps it pinned until you reconnect to the current desktop chat.
+
+**Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
+links and code blocks in live replies and history. MCP supplies the original
+Markdown when available. When attaching to an existing desktop chat, LiveAI reads
+the text styles, headings, lists and tables exposed by Windows accessibility.
+Use the wrap and copy buttons on a code card, including single-line samples.
+Formatting that Codex omits from accessibility may be lost. Subtitles and local
+speech use plain text.
+Markdown images appear as links and open only when clicked.
+
 **Background text and history.** When launched inside a Codex Desktop session that
 provides its bundled `codex-app-tools` MCP server, runtime and connection, LiveAI
 lists recent ChatGPT and local Codex threads by project. It requests up to 50 per

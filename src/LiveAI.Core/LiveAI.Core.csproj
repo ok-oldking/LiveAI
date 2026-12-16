@@ -8,6 +8,7 @@
     <EmbeddedResource Include="Scripts\*.js" LogicalName="LiveAI.Scripts.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
     <!-- Unpacks a mirror's 7z incremental packages; LiveAI's own zips need no library. -->

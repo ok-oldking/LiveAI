@@ -17,7 +17,7 @@ using Avalonia.VisualTree;
 namespace LiveAI.App.Controls;
 
 /// <summary>
-/// Renders the reply as native controls. The page script already reduces the site's HTML to
+/// Renders the reply as native controls. The browser and desktop backends supply
 /// a small, safe subset (paragraphs, headings, lists, code, quotes, tables, links), so a
 /// tolerant tag reader is enough; anything else is shown as its text.
 /// </summary>
@@ -25,6 +25,8 @@ public sealed partial class ReplyView : StackPanel
 {
     public static readonly StyledProperty<string?> HtmlProperty = AvaloniaProperty.Register<ReplyView, string?>(nameof(Html));
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<ReplyView, string?>(nameof(Text));
+    public static readonly StyledProperty<bool> IsCodexProperty = AvaloniaProperty.Register<ReplyView, bool>(nameof(IsCodex));
+    public bool IsCodex { get => GetValue(IsCodexProperty); set => SetValue(IsCodexProperty, value); }
     /// <summary>Raised, bubbling, when the user clicks a link in the reply; the host opens it.</summary>
     public static readonly RoutedEvent<LinkClickedEventArgs> LinkClickedEvent =
         RoutedEvent.Register<ReplyView, LinkClickedEventArgs>(nameof(LinkClicked), RoutingStrategies.Bubble);
@@ -62,7 +64,8 @@ public sealed partial class ReplyView : StackPanel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == HtmlProperty || change.Property == TextProperty) Render();
+        if (change.Property == IsCodexProperty) _rendered = "";
+        if (change.Property == HtmlProperty || change.Property == TextProperty || change.Property == IsCodexProperty) Render();
     }
 
     private void Render()
@@ -154,7 +157,7 @@ public sealed partial class ReplyView : StackPanel
     // ------------------------------------------------------------------
     // Blocks
 
-    private static void RenderBlocks(IEnumerable<Node> nodes, Avalonia.Controls.Controls target)
+    private void RenderBlocks(IEnumerable<Node> nodes, Avalonia.Controls.Controls target)
     {
         var pending = new List<Inline>();
         void Flush()
@@ -176,8 +179,9 @@ public sealed partial class ReplyView : StackPanel
         Flush();
     }
 
-    private static Control? RenderBlock(Node node)
+    private Control? RenderBlock(Node node)
     {
+        if (IsCodex && node.Attributes.TryGetValue("data-codex-card", out var kind)) return CodexCard(node, kind);
         if (node.Attributes.GetValueOrDefault("data-live-gpt-chart") == "bar") return BarChart(node);
         switch (node.Tag)
         {
@@ -187,7 +191,8 @@ public sealed partial class ReplyView : StackPanel
             {
                 var size = node.Tag switch { "h1" => 21.0, "h2" => 19.0, "h3" => 17.0, _ => 15.5 };
                 var heading = Paragraph(CollectInlines(node.Children, InlineStyle.Normal with { Bold = true }));
-                heading.FontSize = size;
+                heading.FontSize = IsCodex ? node.Tag switch { "h1" => 20, "h2" or "h3" => 17.33, _ => 15 } : size;
+                if (IsCodex) heading.LineHeight = 25;
                 heading.Margin = new Thickness(0, 4, 0, 0);
                 return heading;
             }
@@ -234,13 +239,18 @@ public sealed partial class ReplyView : StackPanel
         return only;
     }
 
-    private static Control CodeBlock(Node node)
+    private Control CodeBlock(Node node)
     {
         var text = new StringBuilder();
         AppendText(node, text);
         var language = node.Attributes.GetValueOrDefault("data-live-gpt-language")
                        ?? node.Attributes.GetValueOrDefault("data-language", "");
+        // Markdown fences carry their language on the nested code element.
+        if (language.Length == 0 && node.Children.FirstOrDefault(c => c.Tag == "code") is { } inner &&
+            inner.Attributes.GetValueOrDefault("class") is { } name && name.StartsWith("language-", StringComparison.Ordinal))
+            language = name["language-".Length..];
         var source = text.ToString().TrimEnd('\n');
+        if (IsCodex) return CodexCode(node, language, source);
         var code = new SelectableTextBlock
         {
             Text = source,
@@ -288,6 +298,7 @@ public sealed partial class ReplyView : StackPanel
             Content = icon,
         };
         ToolTip.SetTip(button, T("Copy code"));
+        Avalonia.Automation.AutomationProperties.SetName(button, T("Copy code"));
         button.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(button)?.Clipboard is not { } clipboard) return;
@@ -299,11 +310,11 @@ public sealed partial class ReplyView : StackPanel
         return button;
     }
 
-    private static Control List(Node node)
+    private Control List(Node node)
     {
         var ordered = node.Tag == "ol";
         var number = int.TryParse(node.Attributes.GetValueOrDefault("start"), out var start) ? start : 1;
-        var panel = new StackPanel { Spacing = 4 };
+        var panel = new StackPanel { Spacing = IsCodex ? 1 : 4 };
         foreach (var item in node.Children)
         {
             if (item.IsText && string.IsNullOrWhiteSpace(item.Text)) continue;
@@ -311,8 +322,8 @@ public sealed partial class ReplyView : StackPanel
             var marker = new TextBlock
             {
                 Text = ordered ? $"{number++}." : "•",
-                Foreground = AccentBrush,
-                HorizontalAlignment = HorizontalAlignment.Left,
+                Foreground = IsCodex ? Brushes.White : AccentBrush,
+                HorizontalAlignment = IsCodex ? HorizontalAlignment.Center : HorizontalAlignment.Left,
                 FontWeight = ordered ? FontWeight.SemiBold : FontWeight.Normal,
             };
             var body = new StackPanel { Spacing = 4 };
@@ -325,7 +336,7 @@ public sealed partial class ReplyView : StackPanel
         return panel;
     }
 
-    private static Control Table(Node node)
+    private Control Table(Node node)
     {
         var rows = new List<Node>();
         void FindRows(Node parent)
@@ -339,7 +350,8 @@ public sealed partial class ReplyView : StackPanel
         if (Contains(node, "img") && TextOf(node).Length == 0) return Gallery(node);
         var columns = rows.Count == 0 ? 0 : rows.Max(r => r.Children.Count(c => c.Tag is "td" or "th"));
         var grid = new Grid();
-        for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        var fit = IsCodex && columns <= 4;
+        for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition(fit ? GridLength.Star : GridLength.Auto));
         for (var r = 0; r < rows.Count; r++)
         {
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -356,13 +368,18 @@ public sealed partial class ReplyView : StackPanel
                     content = stack;
                 }
                 else content = Paragraph(CollectInlines(cell.Children, InlineStyle.Normal with { Bold = header }));
+                if (IsCodex && content is TextBlock label)
+                {
+                    label.FontSize = 12;
+                    label.LineHeight = 18;
+                }
                 if (cell.Attributes.GetValueOrDefault("align") is "right" or "center" && content is TextBlock aligned)
                     aligned.TextAlignment = cell.Attributes["align"] == "right" ? TextAlignment.Right : TextAlignment.Center;
                 var border = new Border
                 {
-                    BorderBrush = RuleBrush,
+                    BorderBrush = IsCodex ? CodexRule : RuleBrush,
                     BorderThickness = new Thickness(0, 0, 0, 1),
-                    Padding = new Thickness(0, 5, 18, 5),
+                    Padding = IsCodex ? new Thickness(0, header ? 6 : 10, 12, header ? 6 : 10) : new Thickness(0, 5, 18, 5),
                     Child = content,
                 };
                 Grid.SetRow(border, r);
@@ -370,6 +387,7 @@ public sealed partial class ReplyView : StackPanel
                 grid.Children.Add(border);
             }
         }
+        if (fit) return grid;
         return new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -580,7 +598,7 @@ public sealed partial class ReplyView : StackPanel
     private static string? WebUrl(string? href) =>
         Uri.TryCreate(href, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : null;
 
-    private static List<Inline> CollectInlines(IEnumerable<Node> nodes, InlineStyle style)
+    private List<Inline> CollectInlines(IEnumerable<Node> nodes, InlineStyle style)
     {
         var inlines = new List<Inline>();
         foreach (var node in nodes) AddInlines(node, inlines, style);
@@ -588,7 +606,7 @@ public sealed partial class ReplyView : StackPanel
         return inlines;
     }
 
-    private static void AddInlines(Node node, List<Inline> inlines, InlineStyle style)
+    private void AddInlines(Node node, List<Inline> inlines, InlineStyle style)
     {
         if (node.IsText)
         {
@@ -627,14 +645,14 @@ public sealed partial class ReplyView : StackPanel
             else AddInlines(child, inlines, inner);
     }
 
-    private static Inline Styled(Run run, InlineStyle style)
+    private Inline Styled(Run run, InlineStyle style)
     {
         if (style.Bold) run.FontWeight = FontWeight.SemiBold;
         if (style.Italic) run.FontStyle = FontStyle.Italic;
         if (style.Code)
         {
-            run.FontFamily = Monospace;
-            run.Background = InlineCodeBackground;
+            run.FontFamily = IsCodex ? CodexMono : Monospace;
+            run.Background = IsCodex ? CodexInlineBackground : InlineCodeBackground;
             run.FontSize = 13;
         }
         if (style.Link)

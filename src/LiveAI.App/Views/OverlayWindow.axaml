@@ -71,6 +71,41 @@
       <Setter Property="CornerRadius" Value="18" />
       <Setter Property="BoxShadow" Value="0 10 30 0 #99000000" />
     </Style>
+    <Style Selector="Border#Panel.codex">
+      <Setter Property="Background" Value="#171819" />
+      <Setter Property="BorderBrush" Value="#414244" />
+      <Setter Property="TextElement.FontFamily" Value="Segoe UI" />
+      <Setter Property="TextElement.Foreground" Value="White" />
+    </Style>
+    <Style Selector="Border.message">
+      <Setter Property="Background" Value="#2A466CB4" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="10,6" />
+    </Style>
+    <Style Selector="Border.message SelectableTextBlock">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="Border#Panel.codex Border.message">
+      <Setter Property="Background" Value="#173E76" />
+      <Setter Property="CornerRadius" Value="17" />
+      <Setter Property="Padding" Value="14,9" />
+    </Style>
+    <Style Selector="Border#Panel.codex Border.message SelectableTextBlock">
+      <Setter Property="Foreground" Value="#F6FAFE" />
+      <Setter Property="LineHeight" Value="22" />
+    </Style>
+    <Style Selector="Border#Panel.codex c|ReplyView">
+      <Setter Property="IsCodex" Value="True" />
+      <Setter Property="Spacing" Value="12" />
+    </Style>
+    <Style Selector="Border#Panel.codex Button.chip">
+      <Setter Property="Background" Value="#252628" />
+      <Setter Property="CornerRadius" Value="9" />
+    </Style>
+    <Style Selector="Border#Panel.codex Border#Composer">
+      <Setter Property="Background" Value="#232426" />
+      <Setter Property="BorderBrush" Value="#404144" />
+    </Style>
     <Style Selector="Ellipse.connection">
       <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
     </Style>
@@ -140,7 +175,7 @@
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
 
-    <Border x:Name="Panel" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
+    <Border x:Name="Panel" Classes.codex="{Binding IsDesktopChat}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
 
         <!-- Keep the active title separate from the destination for new conversations. -->
@@ -276,9 +311,9 @@
                         <Panel Margin="0,0,0,10">
                           <StackPanel IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="520">
                             <c:PictureStrip Sources="{Binding Pictures}" HorizontalAlignment="Right" />
-                            <Border HorizontalAlignment="Right" Background="#2A466CB4" CornerRadius="10" Padding="10,6"
+                            <Border HorizontalAlignment="Right" Classes="message"
                                     IsVisible="{Binding Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                              <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}" />
+                              <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
                             </Border>
                           </StackPanel>
                           <c:ReplyView IsVisible="{Binding !IsUser}" Html="{Binding Html}" Text="{Binding Text}" />
@@ -288,8 +323,8 @@
                   </ItemsControl>
                   <c:PictureStrip Sources="{Binding PromptPictures}" HorizontalAlignment="Right" MaxWidth="520" />
                   <Border IsVisible="{Binding ShowPromptBubble}" HorizontalAlignment="Right" MaxWidth="520" Margin="0,0,0,2"
-                          Background="#2A466CB4" CornerRadius="10" Padding="10,6">
-                    <SelectableTextBlock Text="{Binding Prompt}" TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}" />
+                          Classes="message">
+                    <SelectableTextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
                   </Border>
                   <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsReplyPending}">
                     <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />

@@ -9,7 +9,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
 {
     public const string Id = "codex-desktop";
     private const string Unavailable = "Open a chat in Codex Desktop and reconnect.";
-    private const string Changed = "The desktop chat changed. Reconnect before sending.";
+    private const string Changed = "The desktop chat changed. Check the active conversation before retrying.";
     private const string NeedsInput = "Respond to the pending question in Codex Desktop.";
     private const string ImageError = "Check the image attachments in Codex Desktop. Nothing was sent.";
     private const string Busy = "Finish the current desktop reply first.";
@@ -21,6 +21,8 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
     private CancellationTokenSource? _turn;
     private volatile string? _sessionId;
     private DesktopChatPage? _target;
+    private bool _followWindow;
+    private int _checkingWindow;
     public ChatPrompt? OpeningPrompt { get; set; }
     private readonly PromptHistory _promptHistory = new(Path.Combine(AppPaths.ConfigDirectory, "desktop-prompts.json"));
 
@@ -30,6 +32,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
     public event Action<string>? OpeningFailed;
     public event Action<bool, string, string>? SendFinished;
     public event Action<string, string>? ResponseChanged;
+    public event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
     public event Action<bool, string>? ResponseFinished;
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 
@@ -85,11 +88,45 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
 
     private DesktopChatPage? Read() => DesktopChatPage.Parse(window.Read());
 
+    private static bool SameConversation(DesktopChatPage left, DesktopChatPage right) =>
+        left.Editor == right.Editor && left.Mode == right.Mode && left.Title == right.Title;
+
+    // The overlay calls this on its idle timer. All UI Automation and MCP reads
+    // stay on the chat worker, and slow reads cannot build up a backlog.
+    public void CheckActiveChat(string sessionId)
+    {
+        if (Interlocked.Exchange(ref _checkingWindow, 1) != 0) return;
+        _queue.Writer.TryWrite(async () =>
+        {
+            try
+            {
+                if (!_followWindow || _sessionId != sessionId || _target == null ||
+                    window.IsCurrent(_target.DocumentTitle, _target.Editor)) return;
+                var page = TryRead();
+                if (page == null || page.NeedsInput || SameConversation(page, _target)) return;
+                // The title, composer and history can change on different frames.
+                await Task.Delay(250, _shutdown.Token);
+                var next = TryRead();
+                if (next == null || next.NeedsInput || !SameConversation(page, next) ||
+                    page.LastUserId != next.LastUserId)
+                    return;
+                var match = _tools != null ? await MatchActiveAsync(next) : null;
+                lock (_gate)
+                {
+                    if (_turn != null || _recording != null || _shutdown.IsCancellationRequested) return;
+                }
+                SessionChanged?.Invoke(null);
+                await ConnectAsync(next, match?.Chat, match?.History.Messages ?? next.Messages, null, false);
+            }
+            finally { Interlocked.Exchange(ref _checkingWindow, 0); }
+        });
+    }
+
     private DesktopChatPage Current(string sessionId)
     {
         if (_sessionId != sessionId || _target is null) throw new ChatError(Changed);
         var page = Read() ?? throw new ChatError(Unavailable);
-        if (page.Editor != _target.Editor || page.Mode != _target.Mode || page.Title != _target.Title)
+        if (!SameConversation(page, _target))
             throw new ChatError(Changed);
         return page;
     }
@@ -172,7 +209,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                         continue;
                     }
                 }
-                await ConnectAsync(page, match, page.Messages, prompt, fresh, project ?? chat?.Scope);
+                await ConnectAsync(page, match?.Chat, match?.History.Messages ?? page.Messages, prompt, fresh, project ?? chat?.Scope);
                 return;
             }
             throw new ChatError(Unavailable);
@@ -189,6 +226,9 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
         ChatPrompt? prompt, bool fresh, ChatProject? project = null)
     {
         _target = page;
+        // Explicit background MCP selections stay pinned, even when an image or
+        // dictation later needs to locate the corresponding visible editor.
+        _followWindow = page != null;
         _selected = chat;
         _sessionId = Guid.NewGuid().ToString("N");
         var title = chat?.Title ?? page?.ConversationTitle;
@@ -222,6 +262,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
             else if (sent) history = PromptHistory.WithoutPrompt(history, prompt.Text);
         }
         if (chat != null) history = _promptHistory.VisibleHistory(chat.Key, history);
+        history = history.Select(DesktopReply.Format).ToList();
         var label = chat?.Label ?? page?.Label ?? ChooseChat;
         SetConnection(true, false, label);
         ConnectionChanged?.Invoke(true);
@@ -283,16 +324,24 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
 
     private static string Normalize(string text) => text.ReplaceLineEndings("\n").Trim();
 
+    private void PublishReply(ChatMessage message)
+    {
+        var reply = DesktopReply.Format(message);
+        ResponseChanged?.Invoke("", reply.Text);
+        ResponseHtmlChanged?.Invoke(reply.Html, []);
+    }
+
     private static bool MatchesRequest(DesktopChatPage page, ChatRequest request)
     {
         var question = page.Messages.LastOrDefault(m => m.IsUser);
         if (question == null) return false;
-        var text = Normalize(question.Text);
-        var expected = Normalize(request.Text);
-        // Codex sometimes includes a timestamp after the user message.
-        return text == expected || (text.StartsWith(expected + "\n", StringComparison.Ordinal)
-            && TimeOnly.TryParse(text[(expected.Length + 1)..], out _));
+        return MatchesQuestion(Normalize(question.Text), Normalize(request.Text));
     }
+
+    // Codex can expose the message time as a separate line before Copy message.
+    private static bool MatchesQuestion(string visible, string expected) =>
+        visible == expected || (visible.StartsWith(expected + "\n", StringComparison.Ordinal)
+            && TimeOnly.TryParse(visible[(expected.Length + 1)..], out _));
 
     private async Task SendAsync(ChatRequest request, CancellationToken token, bool opening = false)
     {
@@ -373,7 +422,7 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
             }
             if (!submitted) throw new ChatError("Check the draft in Codex Desktop. LiveAI could not send it.");
             if (!opening) SendFinished?.Invoke(true, request.Text, "");
-            string last = "";
+            ChatMessage? last = null;
             int missing = 0;
             for (int i = 0; i < 1200; i++)
             {
@@ -398,14 +447,14 @@ public sealed partial class DesktopChatBackend(IDesktopChatWindow window) : ICha
                 if (page.NeedsInput)
                 {
                     if (opening) throw new ChatError(NeedsInput);
-                    ResponseChanged?.Invoke(NeedsInput, last);
+                    ResponseChanged?.Invoke(NeedsInput, "");
                     continue;
                 }
                 if (page.Messages.LastOrDefault() is not { IsUser: false } reply) continue;
-                if (reply.Text != last)
+                if (reply != last)
                 {
-                    last = reply.Text;
-                    if (!opening) ResponseChanged?.Invoke("", last);
+                    last = reply;
+                    if (!opening) PublishReply(reply);
                 }
                 if (page.Stop != null || !page.ReplyComplete) continue;
                 if (opening) return;
