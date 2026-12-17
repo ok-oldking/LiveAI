@@ -191,7 +191,7 @@ public partial class OverlayWindow : Window
     // - only the pet, while the mouse is elsewhere and nothing is going on;
     // - the small view (subtitle rows, no controls) while the mouse is over the pet, and for
     //   a few seconds around anything going on (a reply, reading aloud, dictation, an error);
-    // - the full view (header, conversation, composer; the pet steps aside) once the mouse
+    // - the full view (header, conversation and composer beside the pet) once the mouse
     //   moves over the small view. It stays while the mouse is within reach of the window.
 
     private static readonly TimeSpan AttentionLinger = TimeSpan.FromSeconds(5);
@@ -281,8 +281,6 @@ public partial class OverlayWindow : Window
         }
         _vm.IsContentVisible = content;
         _vm.IsExpanded = expanded;
-        Pet.Opacity = expanded ? 0 : 1;
-        Pet.IsHitTestVisible = !expanded;
         if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         else FollowVoice();
     }
