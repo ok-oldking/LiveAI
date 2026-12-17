@@ -4,13 +4,22 @@ using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Voice;
 
+internal interface ISpeechSynthesizer
+{
+    int SampleRate { get; }
+    string Device { get; }
+    (bool Ok, string Message) Status();
+    Task EnsureStartedAsync(CancellationToken ct);
+    IAsyncEnumerable<float[]> SynthesizeAsync(string text, CancellationToken ct);
+}
+
 /// <summary>
 /// Reads a reply aloud while it is still being written: finished sentences are queued as they
-/// appear, synthesized one ahead of playback, and played through one audio stream.
+/// appear and audio chunks go straight to the same buffered playback stream.
 /// </summary>
 public sealed class LocalVoice : IDisposable
 {
-    private readonly AudioCppSpeechServer _server;
+    private readonly ISpeechSynthesizer _server;
     private readonly IAudioOutput _output;
     private readonly object _gate = new();
 
@@ -20,7 +29,9 @@ public sealed class LocalVoice : IDisposable
     public event Action<string, double>? Progress;         // full text, fraction
     public event Action<bool, string>? Completed;         // success, message
 
-    public LocalVoice(AudioCppSpeechServer server, IAudioOutput output)
+    public LocalVoice(AudioCppSpeechServer server, IAudioOutput output) : this((ISpeechSynthesizer)server, output) { }
+
+    internal LocalVoice(ISpeechSynthesizer server, IAudioOutput output)
     {
         _server = server;
         _output = output;
@@ -122,8 +133,13 @@ public sealed class LocalVoice : IDisposable
             if (_closed) return;
             if (text.Length == 0) { if (final) Close(); return; }
             if (!final && text.Length < _longest.Length) return;
+            // A token inside an unfinished sentence cannot queue any new speech. Recheck the
+            // previous character too, since a trailing decimal point may now end a sentence.
+            var unchangedSentences = !final && text.StartsWith(_longest, StringComparison.Ordinal)
+                && text.AsSpan(Math.Max(0, _longest.Length - 1)).IndexOfAny(".!?。！？\n") < 0;
             _longest = text;
             _fullText = text;
+            if (unchangedSentences) return;
             var (sentences, consumed) = SpeechText.CompletedSentences(text, final);
             // Count occurrences across revisions instead of re-queuing whenever an earlier
             // sentence changes; a repeated sentence still gets its own occurrence.
@@ -163,29 +179,15 @@ public sealed class LocalVoice : IDisposable
             Task? progressLoop = null;
             (bool Success, string Message) result = (false, "Playback stopped");
 
-            async Task<List<float[]>> Synthesize(string sentence)
-            {
-                var chunks = new List<float[]>();
-                await foreach (var chunk in _owner._server.SynthesizeAsync(sentence, ct)) chunks.Add(chunk);
-                return chunks;
-            }
-            async Task<string?> ReadNextAsync() =>
-                await reader.WaitToReadAsync(ct) && reader.TryRead(out var sentence) ? sentence : null;
-
             try
             {
-                var sentence = await ReadNextAsync();
-                var synthesis = sentence is null ? null : Synthesize(sentence);
-                while (sentence is not null && synthesis is not null)
+                await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
-                    var audio = await synthesis;
-                    var spoken = sentence;
-                    // Synthesize the next known sentence while this one plays.
-                    if (reader.TryRead(out var queued)) { sentence = queued; synthesis = Synthesize(queued); }
-                    else { sentence = null; synthesis = null; }
-
-                    if (audio.Count > 0)
+                    ct.ThrowIfCancellationRequested();
+                    await foreach (var chunk in _owner._server.SynthesizeAsync(sentence, ct))
                     {
+                        ct.ThrowIfCancellationRequested();
+                        if (chunk.Length == 0) continue;
                         if (stream is null)
                         {
                             stream = _owner._output.Open(_owner._server.SampleRate);
@@ -208,20 +210,11 @@ public sealed class LocalVoice : IDisposable
                                 }
                             }, CancellationToken.None);
                         }
-                        foreach (var chunk in audio)
-                        {
-                            stream.Write(chunk);
-                            writtenSeconds += chunk.Length / (double)stream.SampleRate;
-                        }
+                        stream.Write(chunk);
+                        writtenSeconds += chunk.Length / (double)stream.SampleRate;
                     }
-                    _spokenCharacters += spoken.Length;
+                    _spokenCharacters += sentence.Length;
                     lock (marks) marks.Add((writtenSeconds, _spokenCharacters));
-
-                    if (synthesis is null)
-                    {
-                        sentence = await ReadNextAsync();
-                        synthesis = sentence is null ? null : Synthesize(sentence);
-                    }
                 }
                 if (stream is not null) await stream.DrainAsync(ct);
                 result = (true, "Local voice finished");

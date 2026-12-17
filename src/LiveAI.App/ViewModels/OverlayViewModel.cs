@@ -41,6 +41,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The screenshot taken at the press, kept to show with the prompt once it is sent.
     private byte[]? _dictationPicture;
     private bool _localDictation;
+    private bool _readCodexReply;
 
     // Screenshots the user added with the add-screenshot shortcut.
     private string? _addedScreenshotTabId;
@@ -325,6 +326,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
+            if (_readCodexReply && text.Length > 0) _host.Voice.Update(text, final: false);
         });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
@@ -337,7 +339,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.ResponseFinished += (success, message) => Post(() =>
         {
-            if (success && chat is not IWebChatFeatures && _host.UsesLocalVoice) _host.Voice.Update(ReplyText, true);
+            if (_readCodexReply)
+            {
+                _readCodexReply = false;
+                if (success) _host.Voice.Update(ReplyText, final: true);
+                else StopPlayback(announce: false);
+            }
             OnResponseFinished(success, message);
         });
         if (chat is IChatDictation dictation)
@@ -1016,6 +1023,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = true;
         SetStatus(T("Sending…"));
         _host.Voice.Reset();
+        // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
+        _readCodexReply = IsCodexChat && _host.UsesLocalVoice;
         var preserve = screenshot is null;
         ForgetAddedScreenshots(clearInBrowser: false);
         _host.Chat.RequestSend(new ChatRequest(tab.Id, text, pictures, preserve));
@@ -1030,6 +1039,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         IsReplyPending = false;
         ReplyActivity = "";
+        _readCodexReply = false;
         if (_host.UsesLocalVoice) _host.Voice.Announce(T(message));
         ShowError(message, 8_000);
     }
@@ -1065,6 +1075,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StopPlayback(bool announce)
     {
+        _readCodexReply = false;
         var wasReading = IsReading;
         _host.Voice.Stop();
         if (wasReading)

@@ -17,8 +17,9 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
     private const string Busy = "Finish the current Codex reply first.";
     private const string NoProject = "Choose a project before starting a chat.";
     private const string Unavailable = "Could not reach the Codex app server.";
-    internal static TimeSpan PickupWait = TimeSpan.FromSeconds(6);
-    internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(700);
+    // Desktop gets first pickup. An active writer still prevents a local resume after this window.
+    internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
+    internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(350);
     internal static TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
@@ -28,6 +29,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
     private readonly Lock _gate = new();
     private Task? _worker;
     private ICodexAppServer? _server;
+    private bool _legacyHistory;
     private CancellationTokenSource? _turn;
     private volatile string? _sessionId;
     private Conversation? _current;
@@ -111,6 +113,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         if (_server != null) return _server;
         StatusChanged?.Invoke("Connecting to Codex…");
         var server = await _connect(_shutdown.Token);
+        _legacyHistory = false;
         server.Notified += (method, parameters) => _events.Writer.TryWrite((method, parameters));
         return _server = server;
     }
@@ -199,8 +202,9 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
 
     private async Task OpenThreadAsync(string threadId, string? hidePrompt = null)
     {
-        var thread = await ReadThreadAsync(threadId, _shutdown.Token);
-        IReadOnlyList<ChatMessage> history = CodexThreads.History(thread);
+        var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread");
+        var turns = await ReadTurnsAsync(threadId, _shutdown.Token, "full", limit: 10);
+        IReadOnlyList<ChatMessage> history = CodexThreads.History(turns.AsEnumerable().Reverse());
         if (hidePrompt != null) history = PromptHistory.WithoutPrompt(history, hidePrompt);
         if (thread.Str("model") is { Length: > 0 } model) _model = model;
         Connect(new Conversation(threadId, CodexThreads.Title(thread), CodexThreads.Project(thread)),
@@ -344,8 +348,12 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         if (!turn.Sent) return;
         if (turn.Error == null && conversation.ThreadId == null)
         {
-            var title = CodexThreads.Title((await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread"));
-            if (title.Length > 0) ConversationTitleChanged?.Invoke(request.SessionId, title);
+            try
+            {
+                var title = CodexThreads.Title((await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread"));
+                if (title.Length > 0) ConversationTitleChanged?.Invoke(request.SessionId, title);
+            }
+            catch (CodexAppServerException) { Log.Warning("Could not refresh the new Codex chat title."); }
         }
         ResponseFinished?.Invoke(turn.Error == null, turn.Error ?? "");
     }
@@ -359,13 +367,15 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         using var images = new CodexImageFiles();
         var clientId = Guid.NewGuid().ToString();
         string? submission;
-        int before;
+        string before;
         try
         {
             await images.WriteAsync(pictures, token);
             var input = new List<object> { new { type = "text", text } };
             input.AddRange(images.Files.Select(path => (object)new { type = "localImage", path }));
-            before = (await ReadTurnsAsync(threadId, token)).Count;
+            before = (await ReadTurnsAsync(threadId, token)).FirstOrDefault().Str("id");
+            // Adding or resuming can start this submission before either RPC returns.
+            while (_events.Reader.TryRead(out _)) { }
             var queued = await CallAsync("thread/queue/add", new { threadId, clientUserMessageId = clientId, input }, token);
             submission = queued.Prop("queuedSubmission").Str("id");
         }
@@ -385,24 +395,34 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         if (publish) ResponseChanged?.Invoke("Waiting for Codex…", "");
         try
         {
+            // The server that created or resumed the chat can consume its own queue immediately.
             var deadline = DateTime.UtcNow + PickupWait;
+            try
+            {
+                var loaded = await CallAsync("thread/loaded/list", new { }, token);
+                if (loaded.Items("data").Any(id => id.GetString() == threadId)) deadline = DateTime.UtcNow;
+            }
+            catch (CodexAppServerException error) when (error.Refused) { /* Keep the Desktop pickup window. */ }
             var openElsewhere = false;
             var giveUp = DateTime.UtcNow + ReplyTimeout;
             while (true)
             {
                 if (DateTime.UtcNow >= giveUp) return new TurnResult(true, "The Codex reply timed out.");
-                var turns = await ReadTurnsAsync(threadId, token);
-                if (CodexThreads.FindTurn(turns, clientId, text, before) is { } found)
-                    return await FollowTurnAsync(threadId, clientId, text, before, found, token);
-                var waiting = await QueuedAsync(threadId, submission, token);
-                var running = turns.Count > 0 && CodexThreads.IsRunning(turns[^1]);
-                if (!waiting && !running)
+                var turns = await ReadTurnsAsync(threadId, token, throughId: before);
+                var latest = turns.FirstOrDefault();
+                if (latest.Str("id").Length > 0 && latest.Str("id") != before)
                 {
-                    // Picked up elsewhere but not saved yet.
-                    await Task.Delay(PollInterval, token);
-                    continue;
+                    // Only fetch message content for new turns. A previous prompt may have identical text.
+                    var count = turns.TakeWhile(t => t.Str("id") != before).Count();
+                    var recent = _legacyHistory ? turns : await ReadTurnsAsync(threadId, token, "summary", limit: count);
+                    if (CodexThreads.FindTurn(recent, clientId, text, before) is { } found)
+                        return await FollowTurnAsync(threadId, found, token);
+                    // Advance past unrelated submissions, but retry a turn whose input has not been saved.
+                    if (recent.Count == count && recent.All(t => t.Items("items").Any(i => i.Str("type") == "userMessage")))
+                        before = recent[0].Str("id");
                 }
-                if (waiting && !running && !openElsewhere && DateTime.UtcNow >= deadline)
+                if (!openElsewhere && !CodexThreads.IsRunning(latest) && DateTime.UtcNow >= deadline
+                    && await QueuedAsync(threadId, submission, token))
                 {
                     // No app seems to have this chat open. Run it here.
                     try
@@ -415,9 +435,8 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
                         openElsewhere = true;
                         if (publish) ResponseChanged?.Invoke("Waiting for Codex Desktop…", "");
                     }
-                    continue;
                 }
-                await Task.Delay(PollInterval, token);
+                await Task.Delay(_legacyHistory ? PollInterval * 2 : PollInterval, token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested && !_shutdown.IsCancellationRequested)
@@ -431,18 +450,39 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         }
     }
 
-    private async Task<List<JsonElement>> ReadTurnsAsync(string threadId, CancellationToken token) =>
-        (await ReadThreadAsync(threadId, token)).Items("turns").ToList();
-
-    /// <summary>Reads a thread with its turns. A chat without a sent message has no saved turns yet,
-    /// and the app server refuses to list them, so it is read without turns.</summary>
-    private async Task<JsonElement> ReadThreadAsync(string threadId, CancellationToken token)
+    /// <summary>Newest first. Poll just the turn IDs and status, even in chats with large screenshots.</summary>
+    private async Task<List<JsonElement>> ReadTurnsAsync(string threadId, CancellationToken token,
+        string itemsView = "notLoaded", int limit = 1, string throughId = "")
     {
-        try { return (await CallAsync("thread/read", new { threadId, includeTurns = true }, token)).Prop("thread"); }
-        catch (CodexAppServerException error) when (error.Refused && NoSavedTurns(error))
+        if (!_legacyHistory)
         {
-            return (await CallAsync("thread/read", new { threadId, includeTurns = false }, token)).Prop("thread");
+            try
+            {
+                var turns = new List<JsonElement>();
+                string? cursor = null;
+                do
+                {
+                    var page = await CallAsync("thread/turns/list", new
+                    {
+                        threadId, itemsView, limit, sortDirection = "desc", cursor
+                    }, token);
+                    turns.AddRange(page.Items("data"));
+                    if (throughId.Length == 0 || turns.Any(t => t.Str("id") == throughId)) break;
+                    cursor = page.Str("nextCursor");
+                    limit = 16;
+                } while (cursor.Length > 0);
+                return turns;
+            }
+            catch (CodexAppServerException error) when (error.Refused && NoSavedTurns(error)) { return []; }
+            catch (CodexAppServerException error) when (error.Refused) { _legacyHistory = true; }
         }
+        try
+        {
+            var result = await CallAsync("thread/read", new { threadId, includeTurns = true }, token);
+            var all = result.Prop("thread").Items("turns").Reverse();
+            return (throughId.Length == 0 ? all.Take(limit) : all).ToList();
+        }
+        catch (CodexAppServerException error) when (error.Refused && NoSavedTurns(error)) { return []; }
     }
 
     private static bool NoSavedTurns(CodexAppServerException error) =>
@@ -457,16 +497,23 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
 
     private async Task<TurnResult?> StartHereAsync(string threadId, string? submission, CancellationToken token)
     {
-        object resume = _model.Length > 0 ? new { threadId, model = _model } : new { threadId };
+        object resume = _model.Length > 0
+            ? new { threadId, model = _model, excludeTurns = true }
+            : new { threadId, excludeTurns = true };
         await CallAsync("thread/resume", resume, token);
-        while (_events.Reader.TryRead(out _)) { }
-        try { await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }
-        catch (CodexAppServerException)
+        JsonElement started;
+        try { started = await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }
+        catch (CodexAppServerException error) when (error.Refused)
         {
-            // Another app took the message first.
+            // Either this server or Desktop already consumed the queue. Match the saved turn.
             return null;
         }
-        string? turnId = null;
+        return await StreamTurnAsync(threadId, started.Prop("turn").Str("id"), token);
+    }
+
+    private async Task<TurnResult> StreamTurnAsync(string threadId, string turnId, CancellationToken token)
+    {
+        if (turnId.Length > 0) _ownTurn = (threadId, turnId);
         var replies = new Dictionary<string, string>();
         var order = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -476,10 +523,12 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
             await foreach (var (method, data) in _events.Reader.ReadAllAsync(timeout.Token))
             {
                 if (data.Str("threadId") != threadId) continue;
+                var eventTurn = data.Str("turnId", data.Prop("turn").Str("id"));
+                if (turnId.Length > 0 && eventTurn.Length > 0 && eventTurn != turnId) continue;
                 switch (method)
                 {
                     case "turn/started":
-                        turnId ??= data.Prop("turn").Str("id");
+                        turnId = eventTurn;
                         _ownTurn = (threadId, turnId);
                         break;
                     case "item/agentMessage/delta":
@@ -502,6 +551,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
+            _ownTurn = null;
             return new TurnResult(true, "The Codex reply timed out.");
         }
         return new TurnResult(true, Unavailable);
@@ -510,14 +560,56 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
     private (string ThreadId, string TurnId)? _ownTurn;
     private bool _publishing;
 
-    private async Task<TurnResult> FollowTurnAsync(string threadId, string clientId, string text, int before,
-        JsonElement turn, CancellationToken token)
+    // Summaries omit commentary. Read persisted items once, then ask only for additions.
+    private async Task<string> AppendRepliesAsync(string threadId, string turnId, string lastItem,
+        Dictionary<string, string> replies, CancellationToken token)
     {
+        object? cursor = lastItem.Length == 0 ? null : new { type = "item", itemId = lastItem };
+        do
+        {
+            var page = await CallAsync("thread/items/list", new { threadId, turnId, cursor, sortDirection = "asc" }, token);
+            foreach (var entry in page.Items("data"))
+            {
+                var item = entry.Prop("item");
+                lastItem = item.Str("id");
+                if (item.Str("type") == "agentMessage" && item.Str("text").Trim() is { Length: > 0 } text)
+                    replies[lastItem] = text;
+            }
+            cursor = page.Str("nextCursor") is { Length: > 0 } next ? next : null;
+        } while (cursor != null);
+        return lastItem;
+    }
+
+    private async Task<TurnResult> FollowTurnAsync(string threadId, JsonElement turn, CancellationToken token)
+    {
+        var turnId = turn.Str("id");
+        var replies = new Dictionary<string, string>();
+        // Skip the prompt and its images, already received in the summary.
+        var lastItem = turn.Items("items").FirstOrDefault(i => i.Str("type") == "userMessage").Str("id");
+        var useItems = !_legacyHistory;
         var shown = "";
         var deadline = DateTime.UtcNow + ReplyTimeout;
         while (true)
         {
-            var reply = CodexThreads.ReplyText(turn);
+            // A locally auto-started turn also appears in history. Its notifications carry
+            // live text well before the first agent message is persisted.
+            while (_events.Reader.TryRead(out var notification))
+                if (notification.Method == "turn/started" && notification.Params.Str("threadId") == threadId
+                    && notification.Params.Prop("turn").Str("id") == turnId)
+                    return await StreamTurnAsync(threadId, turnId, token);
+
+            if (useItems)
+            {
+                try { lastItem = await AppendRepliesAsync(threadId, turnId, lastItem, replies, token); }
+                catch (CodexAppServerException error) when (error.Refused)
+                {
+                    // Older servers may support turn pages but reject item anchors.
+                    useItems = false;
+                    var page = await ReadTurnsAsync(threadId, token, "full", throughId: turnId);
+                    turn = page.FirstOrDefault(t => t.Str("id") == turnId, turn);
+                }
+            }
+            var reply = useItems ? string.Join("\n\n", replies.Values) : CodexThreads.ReplyText(turn);
             if (reply != shown)
             {
                 shown = reply;
@@ -525,8 +617,9 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
             }
             if (!CodexThreads.IsRunning(turn)) return new TurnResult(true, CodexThreads.TurnError(turn));
             if (DateTime.UtcNow >= deadline) return new TurnResult(true, "The Codex reply timed out.");
-            await Task.Delay(PollInterval, token);
-            turn = CodexThreads.FindTurn(await ReadTurnsAsync(threadId, token), clientId, text, before) ?? turn;
+            await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
+            var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
+            turn = recent.FirstOrDefault(t => t.Str("id") == turnId, turn);
         }
     }
 
@@ -594,10 +687,10 @@ internal static class CodexThreads
         threads.Select(Project).OfType<ChatProject>()
             .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToList();
 
-    public static List<ChatMessage> History(JsonElement thread, int turns = 10)
+    public static List<ChatMessage> History(IEnumerable<JsonElement> turns)
     {
         var messages = new List<ChatMessage>();
-        foreach (var turn in thread.Items("turns").TakeLast(turns))
+        foreach (var turn in turns)
         {
             foreach (var item in turn.Items("items"))
             {
@@ -620,16 +713,16 @@ internal static class CodexThreads
             .Select(i => i.Str("text").Trim()).Where(t => t.Length > 0));
 
     /// <summary>The turn that carries LiveAI's message: by its client ID, else a later turn with the same text.</summary>
-    public static JsonElement? FindTurn(IReadOnlyList<JsonElement> turns, string clientId, string text, int before)
+    public static JsonElement? FindTurn(IReadOnlyList<JsonElement> turns, string clientId, string text, string before)
     {
         foreach (var turn in turns)
             if (turn.Items("items").Any(i => i.Str("type") == "userMessage" && i.Str("clientId") == clientId))
                 return turn;
         var expected = text.ReplaceLineEndings("\n").Trim();
-        for (int i = turns.Count - 1; i >= before && i >= 0; i--)
-            if (turns[i].Items("items").Any(item => item.Str("type") == "userMessage" &&
+        foreach (var turn in turns.TakeWhile(t => t.Str("id") != before))
+            if (turn.Items("items").Any(item => item.Str("type") == "userMessage" && item.Str("clientId").Length == 0 &&
                     UserText(item).ReplaceLineEndings("\n") == expected))
-                return turns[i];
+                return turn;
         return null;
     }
 

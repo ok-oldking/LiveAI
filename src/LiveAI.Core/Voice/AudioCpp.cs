@@ -226,7 +226,7 @@ public sealed record AudioCppSettings(string Installation, string ModelPath, int
 /// Runs the installation's audiocpp_server with a config of LiveAI's own for the chosen model
 /// and requests speech from its OpenAI-style /v1/audio/speech endpoint.
 /// </summary>
-public sealed class AudioCppSpeechServer : IDisposable
+public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
 {
     private const string ModelId = "liveai";
 
@@ -474,13 +474,13 @@ public sealed class AudioCppSpeechServer : IDisposable
         for (var attempt = 0; ; attempt++)
         {
             var produced = false;
-            var chunks = SynthesizeOnceAsync(cleaned, ct).GetAsyncEnumerator(ct);
+            await using var chunks = SynthesizeOnceAsync(cleaned, ct).GetAsyncEnumerator(ct);
             while (true)
             {
                 float[] chunk;
                 try
                 {
-                    if (!await chunks.MoveNextAsync()) break;
+                    if (!await chunks.MoveNextAsync()) yield break;
                     chunk = chunks.Current;
                 }
                 catch (GpuFailureException) when (!produced && attempt == 0)
@@ -488,15 +488,11 @@ public sealed class AudioCppSpeechServer : IDisposable
                     // The CUDA context is gone (often a driver reset after sleep): restart once.
                     Log.Warning("audio.cpp hit a CUDA error or crashed; restarting the server and retrying");
                     Stop();
-                    goto retry;
+                    break;
                 }
                 produced = true;
                 yield return chunk;
             }
-            await chunks.DisposeAsync();
-            yield break;
-        retry:
-            await chunks.DisposeAsync();
         }
     }
 

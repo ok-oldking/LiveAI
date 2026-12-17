@@ -70,12 +70,17 @@ It runs `codex app-server` from the Codex CLI, so install the CLI and make sure 
 4. **Model** in the overlay applies to new chats and to messages LiveAI answers itself.
 
 **Who answers.** LiveAI adds each message to the chat's Codex queue. If the chat is open in
-Codex Desktop, Desktop answers it and shows it live, without coming to the front. Its reply
-reaches LiveAI in one piece when it finishes, and Desktop may show its own notification.
-Otherwise LiveAI answers after a few seconds in its own app server and streams the reply.
-Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing; it can't
+Codex Desktop, Desktop answers it without coming to the front. LiveAI shows progress notes
+and the final answer as Desktop saves them. Desktop may show its own notification.
+LiveAI streams text directly for chats loaded in its own app server. For other chats, it
+gives Desktop two seconds to pick up the message before trying to start the reply itself.
+Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing. It can't
 stop a reply Codex Desktop is writing. LiveAI declines any approval request in replies it writes,
 so review approvals in Codex Desktop.
+
+**Read aloud.** With audio.cpp selected, LiveAI reads finished sentences as they arrive.
+Streaming voice models can start playing before the first sentence finishes synthesizing.
+For a Desktop reply, speech can begin only when Desktop saves the first message.
 
 **Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
 links and code blocks. Subtitles and local speech use plain text.

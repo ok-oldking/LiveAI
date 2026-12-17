@@ -29,7 +29,10 @@ public class CodexAppServerTests
         {
             var data = Json(parameters);
             Calls.Enqueue((method, data));
-            return Task.FromResult(Json(handle(method, data) ?? new { }));
+            var result = handle(method, data);
+            if (method == "thread/turns/list" && result == null)
+                throw new CodexAppServerException("Unknown method", refused: true);
+            return Task.FromResult(Json(result ?? new { }));
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -42,7 +45,7 @@ public class CodexAppServerTests
 
     private static object Turn(string status, string user, string? clientId, params string[] replies) => new
     {
-        id = Guid.NewGuid().ToString(), status,
+        id = clientId ?? user, status,
         completedAt = status == "inProgress" ? null : (long?)1_800_000_000,
         items = new object[] { new { type = "userMessage", id = "u", clientId, content = new[] { new { type = "text", text = user } } } }
             .Concat(replies.Select((text, i) => (object)new { type = "agentMessage", id = $"a{i}", text })).ToArray()
@@ -65,7 +68,7 @@ public class CodexAppServerTests
             name = "", preview = "Fix the overlay\nand more", cwd = Folder,
             turns = new[] { Turn("completed", "Hello", null, "Looking now.", "**Done**") }
         });
-        var history = CodexThreads.History(thread);
+        var history = CodexThreads.History(thread.Items("turns"));
         Assert.Equal(["user", "assistant"], history.Select(m => m.Role));
         Assert.Equal("Looking now.\n\n**Done**", history[1].Text);
         Assert.Equal("Fix the overlay and more", CodexThreads.Title(thread));
@@ -121,7 +124,123 @@ public class CodexAppServerTests
         new { queuedSubmission = new { id = "q1", clientUserMessageId = clientId, input = data.Prop("input") } };
 
     [Fact]
-    public async Task RunsTheMessageWhenNoAppPicksItUp()
+    public async Task PollsTurnStatusAndStreamsOnlyNewDesktopItems()
+    {
+        string? clientId = null;
+        var itemReads = 0;
+        var previous = Turn("completed", "Hi", "old", "Previous answer.");
+        var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/queue/add": return Queued(clientId = data.Str("clientUserMessageId"), data);
+                case "thread/turns/list":
+                    if (clientId == null || data.Str("cursor") == "older") return new { data = new[] { previous } };
+                    if (data.Str("itemsView") == "summary")
+                        return new { data = new[] { Running(Turn("interrupted", "Hi", clientId)) } };
+                    return new
+                    {
+                        data = new[] { new { id = clientId, status = itemReads < 2 ? "inProgress" : "completed" } },
+                        nextCursor = "older"
+                    };
+                case "thread/items/list":
+                    itemReads++;
+                    return itemReads switch
+                    {
+                        1 => new { data = new[] { new { item = new { id = "a", type = "agentMessage", text = "Working." } } },
+                            nextCursor = "next" },
+                        2 => new { data = new[] { new { item = new { id = "tool", type = "commandExecution" } } } },
+                        _ => new { data = new[] { new { item = new { id = "b", type = "agentMessage", text = "**Done.**" } } } }
+                    };
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        Assert.Equal("Previous answer.", session.History![1].Text);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replies = new List<string>();
+        chat.ResponseChanged += (_, text) => { if (text.Length > 0) replies.Add(text); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal("Working.", replies[0]);
+        Assert.Equal("Working.\nDone.", replies[1].ReplaceLineEndings("\n").Replace("\n\n", "\n"));
+        Assert.DoesNotContain(server.Calls, c => c.Method == "thread/read" && c.Params.Bool("includeTurns"));
+        var pages = server.Calls.Where(c => c.Method == "thread/turns/list").Select(c => c.Params).ToList();
+        Assert.Equal(10, Assert.Single(pages, p => p.Str("itemsView") == "full").Num("limit"));
+        Assert.Equal(1, Assert.Single(pages, p => p.Str("itemsView") == "summary").Num("limit"));
+        Assert.Equal("notLoaded", pages[^1].Str("itemsView"));
+        var items = server.Calls.Where(c => c.Method == "thread/items/list").Select(c => c.Params).ToList();
+        Assert.All(items, p => Assert.Equal(clientId, p.Str("turnId")));
+        Assert.Equal("u", items[0].Prop("cursor").Str("itemId"));
+        Assert.Equal("next", items[1].Str("cursor"));
+        Assert.Equal("tool", items[2].Prop("cursor").Str("itemId"));
+    }
+
+    [Fact]
+    public void RepeatedTextOnlyMatchesANewTurnWithoutAClientId()
+    {
+        var old = Json(Turn("completed", "Hi", null));
+        var other = Json(Turn("completed", "Hi", "other"));
+        Assert.Null(CodexThreads.FindTurn([other, old], "ours", "Hi", old.Str("id")));
+        Assert.Equal(old, CodexThreads.FindTurn([old], "ours", "Hi", ""));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StreamsAutoStartedTurnsAndIgnoresOtherTurns(bool startsOnAdd)
+    {
+        Server? server = null;
+        string? clientId = null;
+        object? turn = null;
+        void AutoStart()
+        {
+            turn = Turn("inProgress", "Hi", clientId);
+            server!.Notify("turn/started", new { threadId = "t1", turn = new { id = "other" } });
+            server.Notify("turn/started", new { threadId = "t1", turn });
+            server.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "other", itemId = "a", delta = "Wrong." });
+            server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "other", status = "completed" } });
+            server.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = clientId, itemId = "a", delta = "First." });
+        }
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/turns/list": return new { data = turn == null ? Array.Empty<object>() : new[] { turn } };
+                case "thread/queue/add":
+                    clientId = data.Str("clientUserMessageId");
+                    if (startsOnAdd) AutoStart();
+                    return Queued(clientId, data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/resume": AutoStart(); return new { };
+                case "thread/queue/start": throw new CodexAppServerException("queued submission not found", refused: true);
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ResponseChanged += (_, text) => { if (text.Length > 0) first.TrySetResult(text); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+        Assert.Equal("First.", await first.Task.WaitAsync(Timeout));
+        Assert.False(done.Task.IsCompleted);
+        Assert.False(server.Called("thread/items/list"));
+        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = clientId, status = "completed" } });
+        Assert.True(await done.Task.WaitAsync(Timeout));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunsTheMessageWhenNoAppPicksItUp(bool alreadyLoaded)
     {
         Server? server = null;
         server = new Server((method, data) =>
@@ -130,6 +249,8 @@ public class CodexAppServerTests
             {
                 case "thread/list": return new { data = new[] { Thread([]) } };
                 case "thread/read": return new { thread = Thread([]) };
+                case "thread/loaded/list": return new { data = alreadyLoaded ? new[] { "t1" } : Array.Empty<string>() };
+                case "thread/turns/list": return new { data = Array.Empty<object>() };
                 case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
                 case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
                 case "thread/queue/start":
@@ -155,6 +276,9 @@ public class CodexAppServerTests
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Equal("Hello", reply);
         Assert.True(server.Called("thread/resume"));
+        var polls = server.Calls.Count(c => c.Method == "thread/turns/list" && c.Params.Str("itemsView") == "notLoaded");
+        if (alreadyLoaded) Assert.Equal(2, polls); // Baseline and first queue check, no pickup delay.
+        else Assert.True(polls > 2);
         Assert.Equal("q1", server.Calls.Single(c => c.Method == "thread/queue/start").Params.Str("queuedSubmissionId"));
         await chat.DisposeAsync();
     }
