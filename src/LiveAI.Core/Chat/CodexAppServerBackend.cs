@@ -34,7 +34,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private CancellationTokenSource? _turn;
     private volatile string? _sessionId;
     private Conversation? _current;
-    private IReadOnlyList<ChatProject> _projects = [];
     private string _model = "";
 
     /// <summary>A saved chat, or a draft that becomes one when the first message is sent.</summary>
@@ -167,10 +166,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     });
 
     /// <summary>Starts a chat in the current project, sending the opening prompt if one is chosen.</summary>
-    public void OpenChat(string providerId) => Enqueue(() => StartChatAsync(_current?.Project));
+    public void OpenChat(string providerId) => Enqueue(() => StartChatAsync(_current?.Project, OpeningPrompt));
 
-    public void OpenProjectChat(string sessionId, ChatProject project) => Enqueue(() =>
-        sessionId == _sessionId ? StartChatAsync(project) : Task.CompletedTask);
+    public void OpenProjectChat(string sessionId, ChatProject project) => OpenProjectChat(sessionId, project, OpeningPrompt);
+
+    public void OpenProjectChat(string sessionId, ChatProject project, ChatPrompt? openingPrompt) => Enqueue(() =>
+        sessionId == _sessionId ? StartChatAsync(project, openingPrompt) : Task.CompletedTask);
 
     public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(() =>
         sessionId == _sessionId ? OpenThreadAsync(chat.Target) : Task.CompletedTask);
@@ -179,16 +180,17 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public void SwitchProject(string sessionId, ChatProject project) => Enqueue(async () =>
     {
         if (sessionId != _sessionId) return;
+        LocalProjects.EnsureWorkspace(project);
         var latest = (await ListThreadsAsync(project.Id, 1)).FirstOrDefault();
         if (latest.ValueKind == JsonValueKind.Object) await OpenThreadAsync(latest.Str("id"));
         else Connect(new Conversation(null, "", project), []);
     });
 
-    private async Task StartChatAsync(ChatProject? project)
+    private async Task StartChatAsync(ChatProject? project, ChatPrompt? openingPrompt)
     {
         if (project == null) throw new ChatError(NoProject);
-        var prompt = OpeningPrompt is { IsNone: false } chosen && chosen.Text.Trim().Length > 0 ? chosen : null;
-        if (prompt == null)
+        LocalProjects.EnsureWorkspace(project);
+        if (openingPrompt is not { IsNone: false } prompt || string.IsNullOrWhiteSpace(prompt.Text))
         {
             Connect(new Conversation(null, "", project), []);
             return;
@@ -245,8 +247,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     {
         try
         {
-            _projects = CodexThreads.Projects(await ListThreadsAsync(null, 200));
-            ProjectsLoaded?.Invoke(sessionId, _projects, _projects.Count > 0 ? "" : "No Codex projects yet");
+            var projects = CodexThreads.Projects(await ListThreadsAsync(null, 200));
+            ProjectsLoaded?.Invoke(sessionId, this.WithLiveAI(projects), "");
         }
         catch (Exception error) when (!_shutdown.IsCancellationRequested)
         {

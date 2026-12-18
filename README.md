@@ -35,7 +35,8 @@ title to see the full name. Use **New chat** to start a separate conversation.
   the latest activity time when available and otherwise follows the order in the
   project's chat list. The selection also filters **Recent chats** and sets where
   **New chat** opens. Choose **None** to clear the filter and keep the current chat open.
-- **Codex** and **Claude Code** list a project for each local workspace folder that has chats.
+- **Codex** and **Claude Code** offer a **LiveAI** project even before your first chat.
+  They also list local workspace folders with saved chats. Hover over a project to see its path.
   ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
   checks its page in a temporary background tab. Gemini offers **None**.
 - **Prompt** sets the opening instructions for the next conversation you start or reopen.
@@ -60,6 +61,22 @@ their own list and selection in `config.json` under `prompts`. Switch the app la
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
+
+### Start a LiveAI project chat
+
+For Codex or Claude Code, choose **Project → LiveAI**. The first time you use it, LiveAI
+creates `projects/LiveAI` under its settings directory. The two providers share the folder
+and keep separate conversations. Selecting the project opens its latest chat or a blank
+draft without sending anything. Choose **Prompt**, then **New chat** to send your selected
+opening instructions.
+
+In C#, use the active `ILocalChatBackend` and the current `ChatSession` to start a chat
+with a one-time custom prompt. This leaves the prompt selected in the overlay unchanged.
+
+```csharp
+var prompt = new ChatPrompt("guide", "Game guide", "Give one hint at a time. For now, reply Ready.");
+backend.OpenProjectChat(session.Id, backend.LiveAIProject(), prompt);
+```
 
 ### Use Codex
 
@@ -96,7 +113,7 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
 
 ### Use Claude Code
 
-1. Sign in to Claude Code and start a local chat in your project folder. LiveAI can use the
+1. Sign in to Claude Code. LiveAI can use the
    native `claude.exe` on PATH, the one in `~/.local/bin`, or the copy bundled with Claude Desktop
    on Windows. No separate SDK is required.
 2. Choose **Claude Code** under **Settings → Chat and browser → Chat provider**. In the overlay,

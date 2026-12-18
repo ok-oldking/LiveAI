@@ -13,7 +13,6 @@ public static class ChineseCatalog
             "在悬浮窗中选择本地 Code 项目和对话。LiveAI 在后台运行 Claude Code，禁用工具并在本机识别语音。",
         ["Install Claude Code or Claude Desktop and sign in to Claude Code."] = "请安装 Claude Code 或 Claude 桌面版，并登录 Claude Code。",
         ["Claude Code is busy in this chat. Wait for the reply to finish."] = "Claude Code 正在此对话中回复，请等待回复完成。",
-        ["Start a local project in Claude Code first."] = "请先在 Claude Code 中启动本地项目。",
         ["The Claude Code project folder is unavailable."] = "无法访问 Claude Code 项目文件夹。",
         ["The Claude Code reply timed out."] = "等待 Claude Code 回复超时。",
         ["Claude Code could not finish the reply."] = "Claude Code 未能完成回复。",
@@ -33,7 +32,6 @@ public static class ChineseCatalog
         ["Could not reach the Codex app server."] = "无法连接 Codex app server。",
         ["The Codex reply timed out."] = "等待 Codex 回复超时。",
         ["Install the Codex CLI and make sure codex is on PATH."] = "请安装 Codex CLI，并确保 codex 在 PATH 中。",
-        ["No Codex projects yet"] = "还没有 Codex 项目",
         ["The chat changed. Check the conversation before retrying."] = "对话已切换，请确认当前对话后再试。",
         ["Codex could not finish the reply."] = "Codex 未能完成回复。",
         ["LiveAI reads your local Codex chats with the Codex CLI. Codex Desktop answers chats it has open; LiveAI answers the others."] =

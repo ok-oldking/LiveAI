@@ -420,6 +420,55 @@ public class CodexAppServerTests
     }
 
     [Fact]
+    public async Task LiveAIProjectOpensWithoutHistoryAndUsesTheCustomPromptOnlyForNewChat()
+    {
+        string? clientId = null;
+        string? cwd = null;
+        const string prompt = "Answer in short sentences. Reply Ready.";
+        var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = Array.Empty<object>() };
+                case "thread/start":
+                    cwd = data.Str("cwd");
+                    return new { thread = new { id = "new", cwd } };
+                case "thread/read":
+                    return new { thread = new { id = "new", cwd, turns = clientId == null
+                        ? Array.Empty<object>() : [Turn("completed", prompt, clientId, "Ready.")] } };
+                case "thread/queue/add": return Queued(clientId = data.Str("clientUserMessageId"), data);
+                default: return null;
+            }
+        });
+        var (chat, first) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        var projects = new TaskCompletionSource<IReadOnlyList<ChatProject>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ProjectsLoaded += (_, list, _) => projects.TrySetResult(list);
+        chat.RequestProjects(first.Id);
+        var project = Assert.Single(await projects.Task.WaitAsync(Timeout));
+        Assert.Equal(chat.LiveAIProject(), project);
+        Assert.Equal("LiveAI", project.Name);
+        chat.OpeningPrompt = new("selected", "Selected", "Other instructions");
+        var opened = System.Threading.Channels.Channel.CreateUnbounded<ChatSession>();
+        chat.SessionChanged += s => { if (s != null) opened.Writer.TryWrite(s); };
+        chat.SwitchProject(first.Id, project);
+        var draft = await opened.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+        Assert.Equal(project, draft.Project);
+        Assert.True(Directory.Exists(project.Id));
+        Assert.False(server.Called("thread/start"));
+        Assert.False(server.Called("thread/queue/add"));
+
+        chat.OpenProjectChat(draft.Id, project, new("custom", "Guide", prompt));
+        var started = await opened.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+        Assert.Equal(project.Id, cwd);
+        Assert.Equal(project, started.Project);
+        Assert.Empty(started.History!);
+        var request = Assert.Single(server.Calls, call => call.Method == "thread/queue/add");
+        Assert.Equal(prompt, Assert.Single(request.Params.Items("input")).Str("text"));
+        Assert.Equal("selected", chat.OpeningPrompt.Id);
+    }
+
+    [Fact]
     public async Task SendsTheFirstMessageOfANewChat()
     {
         string? clientId = null;

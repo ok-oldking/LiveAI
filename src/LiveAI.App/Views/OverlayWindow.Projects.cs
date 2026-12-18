@@ -125,7 +125,7 @@ public partial class OverlayWindow
             var item = new ListBoxItem { Content = row, Tag = project, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
             item.Classes.Set("current", active);
             item.Tapped += (_, _) => { _projects.SelectedItem = item; ChooseProject(); };
-            ToolTip.SetTip(item, project.Name);
+            ToolTip.SetTip(item, _vm.IsLocalChat && project.Id.Length > 0 ? project.Id : project.Name);
             _projects.Items.Add(item);
         }
         _projectStatus.IsVisible = _loadStatus.Length > 0 || _projects.ItemCount == 0;

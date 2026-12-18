@@ -123,6 +123,58 @@ public sealed class ClaudeCodeTests : IDisposable
     }
 
     [Fact]
+    public async Task LiveAIProjectIsAvailableBeforeTheFirstClaudeSession()
+    {
+        var calls = new List<(string Folder, ChatRequest Request)>();
+        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused", (command, request, _, sent, update, _) =>
+        {
+            calls.Add((command.WorkingDirectory, request));
+            sent();
+            update("Ready.");
+            return Task.CompletedTask;
+        });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var opened = Channel.CreateUnbounded<ChatSession>();
+        var projects = Channel.CreateUnbounded<IReadOnlyList<ChatProject>>();
+        var speech = new List<string>();
+        backend.LocalVoiceUpdated += (text, _) => speech.Add(text);
+        backend.SessionChanged += s => { if (s != null) opened.Writer.TryWrite(s); };
+        backend.ProjectsLoaded += (_, list, _) => projects.Writer.TryWrite(list);
+        backend.OpeningFailed += error => opened.Writer.TryComplete(new Exception(error));
+        backend.Start();
+        var first = await opened.Reader.ReadAsync(timeout.Token);
+        backend.RequestProjects(first.Id);
+        var project = Assert.Single(await projects.Reader.ReadAsync(timeout.Token));
+        Assert.Equal("LiveAI", project.Name);
+        Assert.Equal("Claude Code", project.Source);
+        await using var codex = new CodexAppServerBackend();
+        Assert.Equal(codex.LiveAIProject().Id, project.Id);
+        var other = new ChatProject(Path.Combine(_root.FullName, "LiveAI"), "LiveAI", "Claude Code");
+        Assert.Equal([project, other], backend.WithLiveAI([project with { Id = project.Id + Path.DirectorySeparatorChar }, other]));
+
+        backend.SwitchProject(first.Id, project);
+        var draft = await opened.Reader.ReadAsync(timeout.Token);
+        Assert.Equal(project, draft.Project);
+        Assert.True(Directory.Exists(project.Id));
+        Assert.Empty(calls);
+        backend.OpeningPrompt = new("none", "None", "");
+        const string instructions = "Give one hint at a time. For now, reply Ready.";
+        backend.OpenProjectChat(draft.Id, project, new("guide", "Game guide", instructions));
+        var next = await opened.Reader.ReadAsync(timeout.Token);
+        Assert.Equal(project, next.Project);
+        Assert.Empty(next.History!);
+        // The CLI runs on the same worker as project requests.
+        backend.RequestProjects(next.Id);
+        await projects.Reader.ReadAsync(timeout.Token);
+        var call = Assert.Single(calls);
+        Assert.Equal(project.Id, call.Folder);
+        Assert.Equal(instructions, call.Request.Text);
+        Assert.Empty(call.Request.Pictures);
+        Assert.Empty(speech);
+        Assert.True(backend.OpeningPrompt.IsNone);
+    }
+
+    [Fact]
     public async Task RestoresAndSwitchesByIdAndRejectsStaleOrBusySendsWithoutStartingClaude()
     {
         var one = Create("one", "one");

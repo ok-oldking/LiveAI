@@ -32,6 +32,8 @@ public interface ILocalChatBackend : IChatBackend, IChatHistory
 {
     string ProviderId { get; }
     Configuration.ChatPrompt? OpeningPrompt { get; set; }
+    /// <summary>Start one chat with its own instructions, leaving the selected prompt unchanged.</summary>
+    void OpenProjectChat(string sessionId, ChatProject project, Configuration.ChatPrompt? openingPrompt);
     string RestoreChat { get; set; }
     event Action<string>? ChatOpened;
     /// <summary>Cumulative speech text, excluding tables and code blocks. The final update closes playback.</summary>

@@ -16,6 +16,9 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
     private readonly Lock _gate = new();
     private readonly ClaudeSessions _sessions;
     private readonly Func<string?> _find;
+    internal delegate Task RunClaude(System.Diagnostics.ProcessStartInfo command, ChatRequest request, string id,
+        Action sent, Action<string> update, CancellationToken token);
+    private readonly RunClaude _run;
     private Task? _worker;
     private CancellationTokenSource? _turn;
     private string? _sessionId;
@@ -29,7 +32,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
     private ChatProject? _project;
 
     public ClaudeCodeBackend() : this(ClaudeSessions.Local(), ClaudeCli.Find) { }
-    internal ClaudeCodeBackend(ClaudeSessions sessions, Func<string?> find) => (_sessions, _find) = (sessions, find);
+    internal ClaudeCodeBackend(ClaudeSessions sessions, Func<string?> find, RunClaude? run = null) =>
+        (_sessions, _find, _run) = (sessions, find, run ?? ClaudeCli.RunAsync);
 
     public string ProviderId => Id;
     public ChatPrompt? OpeningPrompt { get; set; }
@@ -134,8 +138,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
     {
         try
         {
-            var projects = List().Select(s => s.Project).DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToList();
-            ProjectsLoaded?.Invoke(sessionId, projects, projects.Count == 0 ? "Start a local project in Claude Code first." : "");
+            ProjectsLoaded?.Invoke(sessionId, this.WithLiveAI(List().Select(s => s.Project)), "");
         }
         catch (Exception e) { ProjectsLoaded?.Invoke(sessionId, [], ErrorText(e)); }
         return Task.CompletedTask;
@@ -159,7 +162,9 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
 
     public void SwitchProject(string sessionId, ChatProject project) => Enqueue(() =>
     {
-        if (_sessionId == sessionId) Open(List().FirstOrDefault(s => SameFolder(s.Project, project)), project);
+        if (sessionId != _sessionId) return Task.CompletedTask;
+        LocalProjects.EnsureWorkspace(project);
+        Open(List().FirstOrDefault(s => SameFolder(s.Project, project)), project);
         return Task.CompletedTask;
     });
 
@@ -171,15 +176,18 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         return Task.CompletedTask;
     });
 
-    public void OpenChat(string providerId) => Enqueue(() => NewAsync(_project));
-    public void OpenProjectChat(string sessionId, ChatProject project) => Enqueue(() =>
-        sessionId == _sessionId ? NewAsync(project) : Task.CompletedTask);
+    public void OpenChat(string providerId) => Enqueue(() => NewAsync(_project, OpeningPrompt));
+    public void OpenProjectChat(string sessionId, ChatProject project) => OpenProjectChat(sessionId, project, OpeningPrompt);
 
-    private async Task NewAsync(ChatProject? project)
+    public void OpenProjectChat(string sessionId, ChatProject project, ChatPrompt? openingPrompt) => Enqueue(() =>
+        sessionId == _sessionId ? NewAsync(project, openingPrompt) : Task.CompletedTask);
+
+    private async Task NewAsync(ChatProject? project, ChatPrompt? openingPrompt)
     {
         if (project == null) throw new ClaudeError(NoProject);
+        LocalProjects.EnsureWorkspace(project);
         Open(null, project);
-        if (OpeningPrompt is { IsNone: false } prompt && !string.IsNullOrWhiteSpace(prompt.Text))
+        if (openingPrompt is { IsNone: false } prompt && !string.IsNullOrWhiteSpace(prompt.Text))
         {
             StatusChanged?.Invoke("Sending the opening prompt…");
             await SendAsync(new ChatRequest(_sessionId!, prompt.Text, []), _shutdown.Token, opening: true);
@@ -236,7 +244,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
                 command.ArgumentList.Add("--model");
                 command.ArgumentList.Add(_model);
             }
-            await ClaudeCli.RunAsync(command, request, id, () =>
+            await _run(command, request, id, () =>
             {
                 sent = true;
                 // The first reply can be interrupted. Resume its session on the next send.
