@@ -535,6 +535,39 @@ public class CodexAppServerTests
         Assert.Contains("Answer", replies);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SwitchingToLiveAIDefaultClearsThePreviousViewBeforeLoadingHistory(bool hasHistory)
+    {
+        string? target = null;
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" when data.Str("cwd") == "" => new { data = new[] { Thread([]) } },
+            "thread/list" => new { data = hasHistory ? new[] { new { id = "default" } } : [] },
+            "thread/read" when data.Str("threadId") == "default" => new { thread = new
+            {
+                id = "default", cwd = target, turns = new[] { Turn("completed", "New question", null, "New answer") }
+            } },
+            "thread/read" => new { thread = Thread([Turn("completed", "Old question", null, "Old answer")]) },
+            _ => null
+        });
+        var (chat, first) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        Assert.Equal("Old answer", first.History!.Last().Text);
+        chat.OpeningPrompt = new("default", "Default", "Reply Ready.");
+        var project = chat.LiveAIProject();
+        target = project.Id;
+        var changes = System.Threading.Channels.Channel.CreateUnbounded<ChatSession?>();
+        chat.SessionChanged += session => changes.Writer.TryWrite(session);
+        chat.SwitchProject(first.Id, project);
+        Assert.Null(await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
+        var next = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+        Assert.Equal(project, next!.Project);
+        Assert.Equal(hasHistory ? new[] { "New question", "New answer" } : [], next.History!.Select(m => m.Text));
+        Assert.False(server.Called("thread/queue/add"));
+    }
+
     [Fact]
     public async Task SendsTheFirstMessageOfANewChat()
     {

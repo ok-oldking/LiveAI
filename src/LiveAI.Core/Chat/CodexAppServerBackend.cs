@@ -134,12 +134,17 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     // Connection and navigation
 
+    private void ClearSession()
+    {
+        _sessionId = null;
+        SessionChanged?.Invoke(null);
+    }
+
     /// <summary>Reconnects to the open chat; at start, to <see cref="RestoreChat"/>. Falls back to the latest chat.</summary>
     public void RequestReconnect() => Enqueue(async () =>
     {
         var reopen = _current;
-        _sessionId = null;
-        SessionChanged?.Invoke(null);
+        ClearSession();
         ConnectionChanged?.Invoke(false);
         await DropServerAsync();
         if (reopen is { ThreadId: null, Project: not null })
@@ -197,8 +202,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             Connect(new Conversation(null, "", project), []);
             return;
         }
-        _sessionId = null;
-        SessionChanged?.Invoke(null);
+        ClearSession();
         var threadId = await CreateThreadAsync(project, openingPrompt, _shutdown.Token);
         await OpenThreadAsync(threadId);
     }
@@ -216,6 +220,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private void Connect(Conversation conversation, IReadOnlyList<ChatMessage> history)
     {
+        // Direct navigation keeps the old chat until the replacement is ready.
+        if (_sessionId != null) ClearSession();
         _current = conversation;
         var session = Guid.NewGuid().ToString("N");
         _sessionId = session;
