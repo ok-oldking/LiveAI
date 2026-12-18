@@ -1,0 +1,282 @@
+using System.Threading.Channels;
+using LiveAI.Core.Configuration;
+using LiveAI.Core.Diagnostics;
+
+namespace LiveAI.Core.Chat;
+
+/// <summary>Claude Code print mode shares local sessions with the Code tab without driving Desktop.</summary>
+public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
+{
+    public const string Id = "claude-code";
+    public const string Busy = "Claude Code is busy in this chat. Wait for the reply to finish.";
+    private const string Changed = "The chat changed. Check the conversation before retrying.";
+    private const string NoProject = "Choose a project before starting a chat.";
+    private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(new() { SingleReader = true });
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Lock _gate = new();
+    private readonly ClaudeSessions _sessions;
+    private readonly Func<string?> _find;
+    private Task? _worker;
+    private CancellationTokenSource? _turn;
+    private string? _sessionId;
+    private string? _conversation;
+    private bool _needsTitle;
+    private string _model = "default";
+    private static readonly ModelOption[] Models =
+    [
+        new("default", "Claude Code"), new("sonnet", "Sonnet"), new("opus", "Opus"), new("haiku", "Haiku")
+    ];
+    private ChatProject? _project;
+
+    public ClaudeCodeBackend() : this(ClaudeSessions.Local(), ClaudeCli.Find) { }
+    internal ClaudeCodeBackend(ClaudeSessions sessions, Func<string?> find) => (_sessions, _find) = (sessions, find);
+
+    public string ProviderId => Id;
+    public ChatPrompt? OpeningPrompt { get; set; }
+    public string RestoreChat { get; set; } = "";
+    public event Action<string>? ChatOpened;
+    public event Action<string, bool>? LocalVoiceUpdated;
+    public event Action<string, ModelPickerState>? ModelStateChanged;
+    public event Action<bool, string>? ModelSelected;
+    public event Action<string>? StatusChanged;
+    public event Action<bool>? ConnectionChanged;
+    public event Action<ChatSession?>? SessionChanged;
+    public event Action<string>? OpeningFailed;
+    public event Action<bool, string, string>? SendFinished;
+    public event Action<string, string>? ResponseChanged;
+    public event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
+    public event Action<bool, string>? ResponseFinished;
+    public event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
+    public event Action<string, string>? ConversationTitleChanged;
+    public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
+
+    public string DisplayName(string providerId) => "Claude Code";
+    public Capability Capabilities(string providerId) => Capability.ImageUpload;
+    public void Show() { } // Never activate Desktop.
+    public void Start()
+    {
+        _worker ??= Task.Run(RunAsync);
+        RequestReconnect();
+    }
+
+    private void Enqueue(Func<Task> work) => _queue.Writer.TryWrite(work);
+
+    private async Task RunAsync()
+    {
+        try
+        {
+            await foreach (var work in _queue.Reader.ReadAllAsync(_shutdown.Token))
+            {
+                try { await work(); }
+                catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { break; }
+                catch (Exception error) { OpeningFailed?.Invoke(ErrorText(error)); }
+            }
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
+    }
+
+    private static string ErrorText(Exception error)
+    {
+        if (error is ClaudeError) return error.Message;
+        Log.Warning($"Claude Code request failed ({error.GetType().Name}).");
+        return ClaudeCli.Failed;
+    }
+
+    private List<ClaudeSession> List() => _sessions.List(_shutdown.Token);
+
+    public void RequestReconnect() => Enqueue(() =>
+    {
+        ConnectionChanged?.Invoke(false);
+        StatusChanged?.Invoke("Connecting to Claude Code…");
+        if (_find() == null) throw new ClaudeError(ClaudeCli.Missing);
+        var sessions = List();
+        var recent = sessions.FirstOrDefault(s => s.Id == (_conversation ?? RestoreChat)) ?? sessions.FirstOrDefault();
+        Open(recent, recent?.Project);
+        return Task.CompletedTask;
+    });
+
+    private void Open(ClaudeSession? chat, ChatProject? project)
+    {
+        var history = chat == null ? [] : ClaudeSessions.History(chat, _shutdown.Token);
+        if (chat != null && _sessions.Prompts is { } prompts)
+            history = prompts.VisibleHistory(chat.Id, history);
+        _conversation = chat?.Id;
+        _needsTitle = chat == null;
+        _project = project;
+        _sessionId = Guid.NewGuid().ToString("N");
+        var label = project == null ? "Claude Code" : $"Claude Code · {project.Name}";
+        SessionChanged?.Invoke(null);
+        ConnectionChanged?.Invoke(true);
+        StatusChanged?.Invoke(label);
+        SessionChanged?.Invoke(new ChatSession(_sessionId, Id, history, label, chat?.Title, project));
+        ModelStateChanged?.Invoke(_sessionId, new ModelPickerState(Models, _model));
+        if (chat != null) ChatOpened?.Invoke(chat.Id);
+    }
+
+    public void RequestModelOptions(string sessionId) => Enqueue(() =>
+    {
+        if (_sessionId == sessionId) ModelStateChanged?.Invoke(sessionId, new ModelPickerState(Models, _model));
+        return Task.CompletedTask;
+    });
+
+    public void RequestSelectModel(string sessionId, string modelId, string thinkingId) => Enqueue(() =>
+    {
+        if (_sessionId == sessionId && Models.Any(m => m.Id == modelId))
+        {
+            _model = modelId;
+            ModelStateChanged?.Invoke(sessionId, new ModelPickerState(Models, _model));
+            ModelSelected?.Invoke(true, "");
+        }
+        return Task.CompletedTask;
+    });
+
+    public void RequestProjects(string sessionId) => Enqueue(() =>
+    {
+        try
+        {
+            var projects = List().Select(s => s.Project).DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase).ToList();
+            ProjectsLoaded?.Invoke(sessionId, projects, projects.Count == 0 ? "Start a local project in Claude Code first." : "");
+        }
+        catch (Exception e) { ProjectsLoaded?.Invoke(sessionId, [], ErrorText(e)); }
+        return Task.CompletedTask;
+    });
+
+    public void RequestRecentChats(string sessionId, ChatProject? project = null) => Enqueue(() =>
+    {
+        try
+        {
+            var chats = List().Where(s => project == null || SameFolder(project, s.Project))
+                .Select(s => new RecentChat(s.Title, s.Id, _sessions.Prompts?.Names(s.Id) ?? [], s.Id == _conversation,
+                    $"Claude Code · {s.Project.Name}", Scope: s.Project)).ToList();
+            RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
+        }
+        catch (Exception e) { RecentChatsLoaded?.Invoke(sessionId, [], ErrorText(e)); }
+        return Task.CompletedTask;
+    });
+
+    private static bool SameFolder(ChatProject a, ChatProject b) =>
+        string.Equals(a.Id, b.Id, StringComparison.OrdinalIgnoreCase);
+
+    public void SwitchProject(string sessionId, ChatProject project) => Enqueue(() =>
+    {
+        if (_sessionId == sessionId) Open(List().FirstOrDefault(s => SameFolder(s.Project, project)), project);
+        return Task.CompletedTask;
+    });
+
+    public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(() =>
+    {
+        if (_sessionId != sessionId) return Task.CompletedTask;
+        var saved = List().FirstOrDefault(s => s.Id == chat.Target) ?? throw new ClaudeError(Changed);
+        Open(saved, saved.Project);
+        return Task.CompletedTask;
+    });
+
+    public void OpenChat(string providerId) => Enqueue(() => NewAsync(_project));
+    public void OpenProjectChat(string sessionId, ChatProject project) => Enqueue(() =>
+        sessionId == _sessionId ? NewAsync(project) : Task.CompletedTask);
+
+    private async Task NewAsync(ChatProject? project)
+    {
+        if (project == null) throw new ClaudeError(NoProject);
+        Open(null, project);
+        if (OpeningPrompt is { IsNone: false } prompt && !string.IsNullOrWhiteSpace(prompt.Text))
+        {
+            StatusChanged?.Invoke("Sending the opening prompt…");
+            await SendAsync(new ChatRequest(_sessionId!, prompt.Text, []), _shutdown.Token, opening: true);
+            _sessions.Prompts?.Remember(_conversation!, prompt.Text, prompt.Name);
+            StatusChanged?.Invoke($"Claude Code · {project.Name}");
+        }
+    }
+
+    public void RequestSend(ChatRequest request)
+    {
+        lock (_gate)
+        {
+            if (_turn != null)
+            {
+                SendFinished?.Invoke(false, request.Text, Busy);
+                return;
+            }
+            var turn = _turn = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            Enqueue(async () =>
+            {
+                using (turn) await SendAsync(request, turn.Token, opening: false);
+            });
+        }
+    }
+
+    public void RequestStopReply()
+    {
+        lock (_gate) _turn?.Cancel();
+    }
+
+    private async Task SendAsync(ChatRequest request, CancellationToken token, bool opening)
+    {
+        var sent = false;
+        string? failure = null;
+        try
+        {
+            if (request.SessionId != _sessionId) throw new ClaudeError(Changed);
+            var project = _project ?? throw new ClaudeError(NoProject);
+            if (!Directory.Exists(project.Id)) throw new ClaudeError("The Claude Code project folder is unavailable.");
+            var id = _conversation ?? Guid.NewGuid().ToString();
+            var resume = _conversation != null;
+            if (resume)
+            {
+                if (!List().Any(s => s.Id == id && SameFolder(s.Project, project))) throw new ClaudeError(Changed);
+                if (_sessions.Busy(id)) throw new ClaudeError(Busy);
+            }
+            var exe = _find() ?? throw new ClaudeError(ClaudeCli.Missing);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromMinutes(20));
+            var command = ClaudeCli.Command(exe, project.Id, id, resume);
+            var response = new CodexReply(LocalVoiceUpdated);
+            if (_model != "default")
+            {
+                command.ArgumentList.Add("--model");
+                command.ArgumentList.Add(_model);
+            }
+            await ClaudeCli.RunAsync(command, request, id, () =>
+            {
+                sent = true;
+                // The first reply can be interrupted. Resume its session on the next send.
+                if (!resume)
+                {
+                    _conversation = id;
+                    ChatOpened?.Invoke(id);
+                }
+                if (!opening) SendFinished?.Invoke(true, request.Text, "");
+            }, text =>
+            {
+                if (opening) return;
+                var reply = response.Update(text, streaming: true);
+                ResponseChanged?.Invoke("", reply.Text);
+                ResponseHtmlChanged?.Invoke(reply.Html, []);
+            }, timeout.Token);
+            if (!opening) response.Finish();
+            if (!opening && _needsTitle)
+            {
+                _needsTitle = false;
+                ConversationTitleChanged?.Invoke(request.SessionId, ClaudeSessions.Preview(request.Text));
+            }
+        }
+        catch (OperationCanceledException) { failure = token.IsCancellationRequested ? "Stopped" : "The Claude Code reply timed out."; }
+        catch (Exception error) { failure = ErrorText(error); }
+        if (opening)
+        {
+            if (failure != null) throw new ClaudeError(failure);
+            return;
+        }
+        lock (_gate) _turn = null;
+        if (!sent) SendFinished?.Invoke(false, request.Text, failure ?? ClaudeCli.Failed);
+        else ResponseFinished?.Invoke(failure == null, failure ?? "");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _queue.Writer.TryComplete();
+        _shutdown.Cancel();
+        if (_worker != null) await _worker;
+        _shutdown.Dispose();
+    }
+}

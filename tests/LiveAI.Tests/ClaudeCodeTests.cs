@@ -1,0 +1,163 @@
+using System.Text.Json;
+using System.Threading.Channels;
+using LiveAI.Core.Chat;
+using LiveAI.Core.Configuration;
+
+namespace LiveAI.Tests;
+
+public sealed class ClaudeCodeTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("LiveAI-ClaudeTests-");
+    private string Desktop => Path.Combine(_root.FullName, "desktop");
+    private ClaudeSessions Sessions => new(_root.FullName, [Desktop]);
+    private static string Uuid() => Guid.NewGuid().ToString();
+
+    private (string Id, string File, string Cwd) Create(string folder, string title, bool archived = false)
+    {
+        var cwd = _root.CreateSubdirectory(folder).FullName;
+        var id = Uuid();
+        var file = Path.Combine(_root.CreateSubdirectory($"projects/{folder}").FullName, id + ".jsonl");
+        File.WriteAllText(file, JsonSerializer.Serialize(new
+        {
+            type = "user", cwd, sessionId = id, uuid = "first", message = new { content = "test prompt" }
+        }) + "\n");
+        if (title != "")
+        {
+            var desktop = Directory.CreateDirectory(Path.Combine(Desktop, "account", "profile"));
+            File.WriteAllText(Path.Combine(desktop.FullName, Uuid() + ".json"), JsonSerializer.Serialize(new
+            {
+                cliSessionId = id, sessionId = Uuid(), title, cwd, isArchived = archived
+            }));
+        }
+        return (id, file, cwd);
+    }
+
+    [Fact]
+    public void DiscoversLocalCliAndDesktopChatsWithoutNestedAgentsOrArchivedChats()
+    {
+        var cli = Create("one", "");
+        var desktop = Create("two", "Desktop name");
+        Create("two", "Archived", archived: true);
+        var sub = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(cli.File)!, "subagents"));
+        File.Copy(cli.File, Path.Combine(sub.FullName, Uuid() + ".jsonl"));
+        var list = Sessions.List(default);
+        Assert.Equal(2, list.Count);
+        Assert.Contains(list, s => s.Id == cli.Id && s.Title == "test prompt" && s.Project.Id == cli.Cwd);
+        Assert.Contains(list, s => s.Id == desktop.Id && s.Title == "Desktop name" && s.Project.Id == desktop.Cwd);
+    }
+
+    [Fact]
+    public void CliTitlesAndPromptPreviewsSkipSetupInstructions()
+    {
+        var cli = Create("one", "");
+        var prompts = new PromptHistory(Path.Combine(_root.FullName, "test-prompts.json"));
+        prompts.Remember(cli.Id, "test prompt", "Default");
+        var sessions = new ClaudeSessions(_root.FullName, [], prompts);
+        void Add(object row) => File.AppendAllText(cli.File, JsonSerializer.Serialize(row) + "\n");
+        Add(new { type = "user", sessionId = cli.Id, message = new { content = "actual question" } });
+        Assert.Equal("actual question", Assert.Single(sessions.List(default)).Title);
+        Add(new { type = "custom-title", sessionId = cli.Id, customTitle = "renamed" });
+        Assert.Equal("renamed", Assert.Single(sessions.List(default)).Title);
+    }
+
+    [Fact]
+    public void HistoryUsesTheSelectedBranchAndOnlyVisibleMessages()
+    {
+        var session = Create("one", "test");
+        void Add(string type, string uuid, string parentUuid, object content, bool isMeta = false) =>
+            File.AppendAllText(session.File, JsonSerializer.Serialize(new
+            {
+                sessionId = session.Id, uuid, parentUuid, type, isMeta, message = new { content }
+            }) + "\n");
+        Add("assistant", "old", "first", "discarded");
+        Add("assistant", "a", "first", "yes");
+        Add("user", "b", "a", new[] { new { type = "text", text = "<system-reminder>private</system-reminder>" },
+            new { type = "text", text = "question" } });
+        Add("user", "c", "b", "metadata", true);
+        Add("assistant", "d", "c", new[] { new { type = "thinking", text = "private" }, new { type = "text", text = "**answer**" } });
+        File.AppendAllText(session.File, "{\"type\":");
+        var history = ClaudeSessions.History(Assert.Single(Sessions.List(default)), default);
+        Assert.Equal(["test prompt", "yes", "question", "answer"], history.Select(m => m.Text));
+        Assert.Contains("<strong>answer</strong>", history[^1].Html);
+    }
+
+    [Fact]
+    public void HiddenCommandUsesStdinAndTheExactProjectAndSession()
+    {
+        var id = Uuid();
+        var info = ClaudeCli.Command("claude.exe", _root.FullName, id, resume: true);
+        Assert.True(info.CreateNoWindow && !info.UseShellExecute);
+        Assert.True(info.RedirectStandardInput && info.RedirectStandardOutput && info.RedirectStandardError);
+        Assert.Equal(_root.FullName, info.WorkingDirectory);
+        Assert.Equal(id, info.ArgumentList.Last());
+        Assert.Contains("--resume", info.ArgumentList);
+        Assert.DoesNotContain("--desktop", info.ArgumentList);
+        Assert.DoesNotContain("--fork-session", info.ArgumentList);
+        Assert.Contains("--session-id", ClaudeCli.Command("claude.exe", _root.FullName, id, false).ArgumentList);
+        var input = ClaudeCli.Input(new("tab", "--desktop\n\"hello\" 世界", [[1, 2, 3]]));
+        var parts = JsonSerializer.Deserialize<JsonElement>(input).Prop("message").Items("content").ToList();
+        Assert.Equal("AQID", parts[0].Prop("source").Str("data"));
+        Assert.Equal("--desktop\n\"hello\" 世界", parts[1].Str("text"));
+    }
+
+    [Fact]
+    public void StreamsTextOnceAndRejectsAnUnexpectedSessionOrAnError()
+    {
+        var id = Uuid();
+        var sent = 0;
+        var text = new List<string>();
+        var stream = new ClaudeStream(id, () => sent++, text.Add);
+        void Delta(string type, string value) => stream.Accept(JsonSerializer.SerializeToElement(new
+        {
+            session_id = id, type = "stream_event", @event = new { delta = new { type, text = value } }
+        }));
+        Delta("thinking_delta", "hidden");
+        Delta("text_delta", "Hi");
+        Delta("text_delta", "!");
+        stream.Accept(JsonSerializer.SerializeToElement(new { session_id = id, type = "result", subtype = "success", result = "Hi!" }));
+        Assert.Equal(1, sent);
+        Assert.Equal(["Hi", "Hi!"], text);
+        Assert.True(stream.Finished);
+        Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new { session_id = Uuid() })));
+        Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new { is_error = true })));
+    }
+
+    [Fact]
+    public async Task RestoresAndSwitchesByIdAndRejectsStaleOrBusySendsWithoutStartingClaude()
+    {
+        var one = Create("one", "one");
+        var two = Create("two", "two");
+        var settings = new AppSettings { DefaultProvider = ClaudeCodeBackend.Id, ClaudeCodeChat = one.Id, CodexChat = "separate" };
+        settings.Normalize();
+        Assert.Equal(ClaudeCodeBackend.Id, settings.DefaultProvider);
+        Assert.Equal("separate", settings.CodexChat);
+        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused") { RestoreChat = settings.ClaudeCodeChat };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var opened = Channel.CreateUnbounded<ChatSession>();
+        var sends = Channel.CreateUnbounded<string>();
+        backend.SessionChanged += s => { if (s != null) opened.Writer.TryWrite(s); };
+        backend.SendFinished += (_, _, error) => sends.Writer.TryWrite(error);
+        backend.Start();
+        var first = await opened.Reader.ReadAsync(token);
+        Assert.Equal(one.Cwd, first.Project!.Id);
+        backend.SwitchProject(first.Id, new ChatProject(two.Cwd, "two", "Claude Code"));
+        var second = await opened.Reader.ReadAsync(token);
+        Assert.Equal("two", second.Title);
+        backend.RequestSend(new(first.Id, "test", []));
+        Assert.Contains("changed", await sends.Reader.ReadAsync(token));
+        var state = new { pid = Environment.ProcessId, sessionId = two.Id, status = "busy" };
+        File.WriteAllText(Path.Combine(_root.CreateSubdirectory("sessions").FullName, "pid.json"), JsonSerializer.Serialize(state));
+        Assert.False(Sessions.Busy(one.Id));
+        Assert.True(Sessions.Busy(two.Id));
+        backend.RequestSend(new(second.Id, "test", []));
+        Assert.Equal(ClaudeCodeBackend.Busy, await sends.Reader.ReadAsync(token));
+        backend.OpenProjectChat(second.Id, second.Project!);
+        var draft = await opened.Reader.ReadAsync(token);
+        Assert.Equal(two.Cwd, draft.Project!.Id);
+        Assert.Empty(draft.History!);
+        Assert.NotEqual(second.Id, draft.Id);
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+}

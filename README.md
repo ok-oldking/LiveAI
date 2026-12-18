@@ -1,8 +1,8 @@
 # LiveAI
 
-Ask ChatGPT or Gemini about what is on your screen without leaving your game. Hold a key,
-speak, and release: LiveAI sends your words with a screenshot to the chat site in a browser
-window, shows the reply in a small overlay, and can read it aloud.
+Ask ChatGPT, Gemini, Codex or Claude Code about what is on your screen without leaving your game.
+Hold a key, speak and release. LiveAI sends your words with an optional screenshot, shows the
+reply in a small overlay and can read it aloud.
 
 This is the .NET / Avalonia rewrite of the Python app (`live-gpt`). It runs on Windows today
 and is organised so macOS and Linux can be added without touching the chat logic.
@@ -35,7 +35,7 @@ title to see the full name. Use **New chat** to start a separate conversation.
   the latest activity time when available and otherwise follows the order in the
   project's chat list. The selection also filters **Recent chats** and sets where
   **New chat** opens. Choose **None** to clear the filter and keep the current chat open.
-- **Codex** lists a project for each local workspace folder that has chats.
+- **Codex** and **Claude Code** list a project for each local workspace folder that has chats.
   ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
   checks its page in a temporary background tab. Gemini offers **None**.
 - **Prompt** sets the opening instructions for the next conversation you start or reopen.
@@ -45,7 +45,7 @@ title to see the full name. Use **New chat** to start a separate conversation.
 
 LiveAI sends the opening prompt separately without a screenshot and hides the setup exchange
 from the overlay and read-aloud. Browser mode starts a fresh chat at launch after sign-in.
-Codex reopens the chat that was open when LiveAI last closed.
+Codex and Claude Code each remember their last saved chat. Opening an existing local chat sends nothing.
 
 When you reopen a chat, LiveAI skips a prompt it finds in loaded user messages or its saved
 record. Renaming a prompt or changing spacing does not resend it. Editing the instructions
@@ -94,6 +94,24 @@ Markdown images appear as links and open only when clicked.
 
 The queue API is experimental in the Codex CLI, so a Codex update may change it.
 
+### Use Claude Code
+
+1. Sign in to Claude Code and start a local chat in your project folder. LiveAI can use the
+   native `claude.exe` on PATH, the one in `~/.local/bin`, or the copy bundled with Claude Desktop
+   on Windows. No separate SDK is required.
+2. Choose **Claude Code** under **Settings → Chat and browser → Chat provider**. In the overlay,
+   choose **Project**, then open **Recent chats** or **New chat**. The list includes local
+   Claude Code CLI and Desktop **Code** sessions. Regular Claude Chat and cloud sessions are separate.
+3. Under **Recording**, download a local speech model if needed. Hold **Right Ctrl** for speech
+   alone or **Right Alt** to include a screenshot. Only the transcript and any requested images
+   go to Claude. Typed messages include images only when you add them.
+4. Leave **Model** on **Claude Code** to use the CLI default or choose an available model family.
+
+LiveAI starts a hidden Claude Code process for each turn with tools and customizations disabled.
+It uses the original working directory and session ID. **Stop** ends only LiveAI's process.
+The overlay shows up to ten recent turns. An open Desktop tab may keep showing an older view.
+LiveAI checks for busy sessions, but avoid sending from two apps at once in the same chat.
+
 ## Building
 
 Requires the .NET 10 SDK. Browser mode uses Chrome or Edge.
@@ -114,6 +132,13 @@ returns the same label. It sends two text messages and leaves the chat in the si
 $env:LIVEAI_LIVE_CHAT = 'chatgpt'  # or 'gemini'
 try { dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~LiveChatCheck }
 finally { Remove-Item Env:LIVEAI_LIVE_CHAT }
+```
+
+To test Claude Code, set `LIVEAI_CLAUDE_TEST_CHAT` to a dedicated local Code session UUID
+for the test command. The check sends a synthetic green image and a follow-up to that session.
+
+```powershell
+dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~ClaudeCodeCheck --environment "LIVEAI_CLAUDE_TEST_CHAT=<uuid>"
 ```
 
 ### Working on the UI
@@ -188,7 +213,7 @@ that key's daily downloads.
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
-    Chat/                   IChatBackend, browser providers, Codex app-server backend
+    Chat/                   IChatBackend, browser providers, Codex and Claude Code backends
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  audio.cpp server, streaming LocalVoice, sentence splitting, TTS text cleanup
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
@@ -204,7 +229,9 @@ assets/pets                 Bundled pets, copied next to the executable
 **Chat backends.** The overlay sends a `ChatRequest` to the active `IChatBackend`.
 History, model selection and web composer features are optional interfaces.
 `CodexAppServerBackend` talks JSON-RPC to `codex app-server` over stdio and runs its
-calls on one worker loop.
+calls on one worker loop. `ClaudeCodeBackend` reads local session metadata and transcripts,
+then exchanges newline-delimited JSON with `claude -p` over stdio. It keeps opening prompt
+fingerprints and names in `claude-prompts.json`.
 
 **Threads.** `ChatBrowser` runs every page operation on one worker loop and reports back through
 events; the view models post them to the UI thread. Hotkeys are polled on their own thread.

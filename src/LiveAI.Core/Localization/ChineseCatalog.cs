@@ -5,6 +5,19 @@ public static class ChineseCatalog
 {
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
+        // Local providers
+        ["Connecting to Claude Code…"] = "正在连接 Claude Code…",
+        ["Reopen the last local chat at launch."] = "启动时重新打开上次的本地对话。",
+        ["Choose a project in the overlay, then hold your shortcut in any game and ask a question."] = "在悬浮窗中选择项目，然后在任意游戏中按住快捷键提问。",
+        ["Choose a local Code project and chat in the overlay. LiveAI runs Claude Code in the background with tools disabled and recognizes speech on this PC."] =
+            "在悬浮窗中选择本地 Code 项目和对话。LiveAI 在后台运行 Claude Code，禁用工具并在本机识别语音。",
+        ["Install Claude Code or Claude Desktop and sign in to Claude Code."] = "请安装 Claude Code 或 Claude 桌面版，并登录 Claude Code。",
+        ["Claude Code is busy in this chat. Wait for the reply to finish."] = "Claude Code 正在此对话中回复，请等待回复完成。",
+        ["Start a local project in Claude Code first."] = "请先在 Claude Code 中启动本地项目。",
+        ["The Claude Code project folder is unavailable."] = "无法访问 Claude Code 项目文件夹。",
+        ["The Claude Code reply timed out."] = "等待 Claude Code 回复超时。",
+        ["Claude Code could not finish the reply."] = "Claude Code 未能完成回复。",
+
         // Codex
         ["Chat"] = "对话",
         ["Open a new browser chat at launch."] = "启动时在浏览器中新建对话。",
@@ -23,8 +36,6 @@ public static class ChineseCatalog
         ["No Codex projects yet"] = "还没有 Codex 项目",
         ["The chat changed. Check the conversation before retrying."] = "对话已切换，请确认当前对话后再试。",
         ["Codex could not finish the reply."] = "Codex 未能完成回复。",
-        ["Reopen the last Codex chat at launch."] = "启动时重新打开上次的 Codex 对话。",
-        ["Choose a Codex project in the overlay, then hold your shortcut in any game and ask a question."] = "在悬浮窗中选择 Codex 项目，然后在任意游戏中按住快捷键提问。",
         ["LiveAI reads your local Codex chats with the Codex CLI. Codex Desktop answers chats it has open; LiveAI answers the others."] =
             "LiveAI 通过 Codex CLI 读取本机的 Codex 对话。Codex 桌面版中打开的对话由桌面版回复，其他对话由 LiveAI 回复。",
 

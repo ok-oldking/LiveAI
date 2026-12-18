@@ -41,7 +41,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The screenshot taken at the press, kept to show with the prompt once it is sent.
     private byte[]? _dictationPicture;
     private bool _localDictation;
-    private bool _readCodexReply;
+    private bool _readLocalReply;
     // Backends serialize turns. Ignore the interrupted turn's remaining events until
     // its send fails or its response finishes, then submit the replacement.
     private bool _stopping;
@@ -85,7 +85,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             PendingProject = null;
             SelectedProject = null;
             OnChatSessionChanged(null);
-            OnPropertyChanged(nameof(IsCodexChat));
+            OnPropertyChanged(nameof(IsLocalChat));
             OnPropertyChanged(nameof(HasModelPicker));
             WireChat(chat);
             SetStatus(T(ConnectingStatus));
@@ -106,11 +106,16 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
     }
 
-    /// <summary>A Codex agent chat: one reply at a time, no automatic screenshots, Codex models.</summary>
-    public bool IsCodexChat => _host.Chat is CodexAppServerBackend;
+    /// <summary>Local agent chats allow one reply at a time and no automatic screenshots for typed messages.</summary>
+    public bool IsLocalChat => _host.Chat is ILocalChatBackend;
     public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
-    public bool CanNavigate => PendingProject == null && !IsDictating && !(IsCodexChat && IsReplyPending);
-    private string ConnectingStatus => IsCodexChat ? "Connecting to Codex…" : "Connecting to the browser…";
+    public bool CanNavigate => PendingProject == null && !IsDictating && !(IsLocalChat && IsReplyPending);
+    private string ConnectingStatus => _host.Chat switch
+    {
+        ClaudeCodeBackend => "Connecting to Claude Code…",
+        CodexAppServerBackend => "Connecting to Codex…",
+        _ => "Connecting to the browser…"
+    };
     private IChatDictation? RemoteDictation => _host.Chat as IChatDictation;
     private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
     private AppSettings Settings => _host.Settings;
@@ -331,7 +336,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (!success) FinishInterruption();
                 return;
             }
-            if (!success && IsCodexChat && ComposerText.Length == 0) ComposerText = text;
+            if (!success && IsLocalChat && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
         });
         chat.ResponseChanged += (activity, text) => Post(() =>
@@ -343,7 +348,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (chat is ILocalChatBackend local)
             local.LocalVoiceUpdated += (text, final) => Post(() =>
             {
-                if (_readCodexReply) _host.Voice.Update(text, final);
+                if (_readLocalReply) _host.Voice.Update(text, final);
             });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
@@ -358,9 +363,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.ResponseFinished += (success, message) => Post(() =>
         {
             if (_stopping) { FinishInterruption(); return; }
-            if (_readCodexReply)
+            if (_readLocalReply)
             {
-                _readCodexReply = false;
+                _readLocalReply = false;
                 if (!success) StopPlayback(announce: false);
             }
             OnResponseFinished(success, message);
@@ -423,7 +428,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ClearConversation();
             ModelState = ModelPickerState.Empty;
             ConversationTitle = T("New conversation");
-            ModelLabel = IsCodexChat ? T("Model") : "";
+            ModelLabel = IsLocalChat ? T("Model") : "";
             SetStatus("");
             return;
         }
@@ -431,7 +436,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
         SelectedProject = session.Project;
         PendingProject = null;
-        ModelLabel = IsCodexChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
+        ModelLabel = IsLocalChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -496,7 +501,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLoadError = "";
         ModelState = state;
         var selected = state.Selected;
-        ModelLabel = selected is null ? (IsCodexChat ?
+        ModelLabel = selected is null ? (IsLocalChat ?
                 (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model")) : _host.Chat.DisplayName(session.ProviderId))
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
@@ -505,7 +510,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void SelectModel(string modelId, string thinkingId)
     {
         if (Session is not { } tab) return;
-        if (!IsCodexChat) _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
+        if (!IsLocalChat) _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
         (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
@@ -1014,7 +1019,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         byte[]? screenshot = takenScreenshot;
         if (screenshot is not null) screenshotAttached = true;
         var withAdded = HasAddedScreenshots(tab.Id);
-        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : !IsCodexChat;
+        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : !IsLocalChat;
         if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload)
             && (!fromDictation || _includeScreenshot))
         {
@@ -1060,7 +1065,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = true;
         SetStatus(T("Sending…"));
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
-        _readCodexReply = IsCodexChat && _host.UsesLocalVoice;
+        _readLocalReply = IsLocalChat && _host.UsesLocalVoice;
         _host.Chat.RequestSend(request);
     }
 
@@ -1073,7 +1078,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         IsReplyPending = false;
         ReplyActivity = "";
-        _readCodexReply = false;
+        _readLocalReply = false;
         if (_host.UsesLocalVoice) _host.Voice.Announce(T(message));
         ShowError(message, 8_000);
     }
@@ -1141,7 +1146,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StopPlayback(bool announce)
     {
-        _readCodexReply = false;
+        _readLocalReply = false;
         var wasReading = IsReading;
         _host.Voice.Stop();
         if (wasReading)

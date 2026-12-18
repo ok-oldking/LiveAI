@@ -99,7 +99,7 @@ public partial class OverlayWindow : Window
             _vm.RefreshRecentChats();
         };
         vm.RecentChatsLoaded += BuildRecentMenu;
-        ModelMenu.Opening += (_, _) => { if (_vm.IsCodexChat || _vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
+        ModelMenu.Opening += (_, _) => { if (_vm.IsLocalChat || _vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
         PositionChanged += (_, _) => _geometryTimer.Start();
         Resized += (_, _) =>
         {

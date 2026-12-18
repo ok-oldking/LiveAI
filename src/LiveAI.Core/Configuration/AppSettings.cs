@@ -36,6 +36,7 @@ public sealed class AppSettings
     public string DefaultProvider { get; set; } = "chatgpt";
     /// <summary>The Codex chat (thread ID) open when LiveAI last closed; reopened at launch.</summary>
     public string CodexChat { get; set; } = "";
+    public string ClaudeCodeChat { get; set; } = "";
 
     public bool BrowserHeadless { get; set; }
     public bool SetupCompleted { get; set; }
@@ -100,8 +101,9 @@ public sealed class AppSettings
         if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.
         if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
-        if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.CodexAppServerBackend.Id)) DefaultProvider = d.DefaultProvider;
+        if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.CodexAppServerBackend.Id or Chat.ClaudeCodeBackend.Id)) DefaultProvider = d.DefaultProvider;
         CodexChat ??= "";
+        ClaudeCodeChat ??= "";
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();

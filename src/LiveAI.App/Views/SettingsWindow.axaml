@@ -74,8 +74,8 @@
         <ListBoxItem>
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconChat}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Chat'}" IsVisible="{Binding IsCodexProvider}" VerticalAlignment="Center" />
-            <TextBlock Text="{l:Tr 'Chat and browser'}" IsVisible="{Binding !IsCodexProvider}" VerticalAlignment="Center" />
+            <TextBlock Text="{l:Tr 'Chat'}" IsVisible="{Binding IsLocalProvider}" VerticalAlignment="Center" />
+            <TextBlock Text="{l:Tr 'Chat and browser'}" IsVisible="{Binding !IsLocalProvider}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
         <ListBoxItem>
@@ -122,8 +122,8 @@
             <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
               <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
-                <TextBlock IsVisible="{Binding IsCodexProvider}" TextWrapping="Wrap" Text="{l:Tr 'Choose a Codex project in the overlay, then hold your shortcut in any game and ask a question.'}" />
-                <TextBlock IsVisible="{Binding !IsCodexProvider}" TextWrapping="Wrap" Text="{l:Tr 'LiveAI talks to ChatGPT or Gemini in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question.'}" />
+                <TextBlock IsVisible="{Binding IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'Choose a project in the overlay, then hold your shortcut in any game and ask a question.'}" />
+                <TextBlock IsVisible="{Binding !IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'LiveAI talks to ChatGPT or Gemini in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -205,19 +205,19 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" IsVisible="{Binding IsCodexProvider}" Text="{l:Tr 'Chat'}" />
-            <TextBlock Classes="pageTitle" IsVisible="{Binding !IsCodexProvider}" Text="{l:Tr 'Chat and browser'}" />
+            <TextBlock Classes="pageTitle" IsVisible="{Binding IsLocalProvider}" Text="{l:Tr 'Chat'}" />
+            <TextBlock Classes="pageTitle" IsVisible="{Binding !IsLocalProvider}" Text="{l:Tr 'Chat and browser'}" />
             <Border Classes="card">
               <StackPanel Spacing="12">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Chat provider'}" />
-                    <TextBlock Classes="caption" IsVisible="{Binding !IsCodexProvider}" Text="{l:Tr 'Open a new browser chat at launch.'}" TextWrapping="Wrap" />
-                    <TextBlock Classes="caption" IsVisible="{Binding IsCodexProvider}" Text="{l:Tr 'Reopen the last Codex chat at launch.'}" TextWrapping="Wrap" />
+                    <TextBlock Classes="caption" IsVisible="{Binding !IsLocalProvider}" Text="{l:Tr 'Open a new browser chat at launch.'}" TextWrapping="Wrap" />
+                    <TextBlock Classes="caption" IsVisible="{Binding IsLocalProvider}" Text="{l:Tr 'Reopen the last local chat at launch.'}" TextWrapping="Wrap" />
                   </StackPanel>
                   <ComboBox AutomationProperties.Name="{l:Tr 'Chat provider'}" Grid.Column="1" Width="200" ItemsSource="{Binding Sites}" SelectedItem="{Binding DefaultSite}" VerticalAlignment="Center" />
                 </Grid>
-                <StackPanel Spacing="12" IsVisible="{Binding !IsCodexProvider}">
+                <StackPanel Spacing="12" IsVisible="{Binding !IsLocalProvider}">
                   <Separator />
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Signing in'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Open the browser, sign in once, and LiveAI remembers it.'}" />
@@ -240,6 +240,14 @@
                 </StackPanel>
               </StackPanel>
             </Border>
+            <Border Classes="card" IsVisible="{Binding IsClaudeProvider}">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="cardTitle" Text="Claude Code" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Choose a local Code project and chat in the overlay. LiveAI runs Claude Code in the background with tools disabled and recognizes speech on this PC.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Install Claude Code or Claude Desktop and sign in to Claude Code.'}" />
+                <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
+              </StackPanel>
+            </Border>
             <Border Classes="card" IsVisible="{Binding IsCodexProvider}">
               <StackPanel Spacing="8">
                 <TextBlock Classes="cardTitle" Text="Codex" />
@@ -248,7 +256,7 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Install the Codex CLI and make sure codex is on PATH.'}" />
               </StackPanel>
             </Border>
-            <Border Classes="card" IsVisible="{Binding !IsCodexProvider}">
+            <Border Classes="card" IsVisible="{Binding !IsLocalProvider}">
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Browser'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Uses Chrome or Edge with its own profile, so your normal browsing is untouched.'}" />
@@ -356,7 +364,7 @@
                   <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Row="4" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
                 </Grid>
-                <RadioButton GroupName="recording" IsChecked="{Binding UseWebRecording}" IsVisible="{Binding !IsCodexProvider}">
+                <RadioButton GroupName="recording" IsChecked="{Binding UseWebRecording}" IsVisible="{Binding !IsLocalProvider}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'The chat site recognizes speech'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Understands every language the site does. Allow the microphone in the browser the first time.'}" />
@@ -374,9 +382,9 @@
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
                 <RadioButton GroupName="voice" IsChecked="{Binding UseWebVoice}">
                   <StackPanel>
-                    <TextBlock IsVisible="{Binding IsCodexProvider}" Text="{l:Tr 'No automatic reading'}" />
-                    <TextBlock IsVisible="{Binding !IsCodexProvider}" Text="{l:Tr 'The chat site reads replies (Read aloud)'}" />
-                    <TextBlock Classes="caption" IsVisible="{Binding !IsCodexProvider}" Text="{l:Tr 'Nothing to install. Starts once the reply is complete.'}" />
+                    <TextBlock IsVisible="{Binding IsLocalProvider}" Text="{l:Tr 'No automatic reading'}" />
+                    <TextBlock IsVisible="{Binding !IsLocalProvider}" Text="{l:Tr 'The chat site reads replies (Read aloud)'}" />
+                    <TextBlock Classes="caption" IsVisible="{Binding !IsLocalProvider}" Text="{l:Tr 'Nothing to install. Starts once the reply is complete.'}" />
                   </StackPanel>
                 </RadioButton>
                 <RadioButton GroupName="voice" IsChecked="{Binding UseLocalVoice}">

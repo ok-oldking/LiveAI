@@ -64,8 +64,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
-    public IReadOnlyList<Choice> Sites { get; } = [new("chatgpt", "ChatGPT"), new("gemini", "Gemini"), new(Core.Chat.CodexAppServerBackend.Id, "Codex")];
-    /// <summary>Codex chats are local: no browser, and speech is always recognized on this PC.</summary>
+    public IReadOnlyList<Choice> Sites { get; } =
+    [
+        new("chatgpt", "ChatGPT"), new("gemini", "Gemini"),
+        new(Core.Chat.CodexAppServerBackend.Id, "Codex"), new(Core.Chat.ClaudeCodeBackend.Id, "Claude Code")
+    ];
+    public bool IsLocalProvider => IsCodexProvider || IsClaudeProvider;
+    public bool IsClaudeProvider => DefaultSite?.Value == Core.Chat.ClaudeCodeBackend.Id;
     public bool IsCodexProvider => DefaultSite?.Value == Core.Chat.CodexAppServerBackend.Id;
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
@@ -98,7 +103,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _hotkeyAddScreenshot = "";
     [ObservableProperty] private bool _isElevated;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsCodexProvider))] private Choice? _defaultSite;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsCodexProvider), nameof(IsClaudeProvider), nameof(IsLocalProvider))] private Choice? _defaultSite;
     [ObservableProperty] private bool _browserHeadless;
     [ObservableProperty] private string _browsersFound = "";
 
@@ -152,7 +157,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadBrowsers();
         LoadPrompts();
         CaptureCursor = S.CaptureCursor;
-        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsLocalProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         LoadSpeechModels();
         SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource) ?? SpeechSources[0];
@@ -342,17 +347,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.DefaultProvider = value.Value);
         var loading = _loading;
         _loading = true;
-        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsLocalProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         _loading = loading;
+        if (!loading) _ = _host.OpenChatAsync(value.Value, switchOnly: true);
     }
     partial void OnBrowserHeadlessChanged(bool value) => Save(s => s.BrowserHeadless = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnUseLocalRecordingChanged(bool value)
     {
         UseWebRecording = !value;
-        // Codex has no remote microphone: speech is always recognized on this PC.
-        if (IsCodexProvider) { if (!value) UseLocalRecording = true; return; }
+        if (IsLocalProvider) { if (!value) UseLocalRecording = true; return; }
         Save(s => s.RecordingBackend = value ? "sherpa" : "web");
     }
     partial void OnSpeechModelChanged(Choice? value)

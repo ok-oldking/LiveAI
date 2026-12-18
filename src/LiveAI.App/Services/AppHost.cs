@@ -19,6 +19,7 @@ public sealed class AppHost : IAsyncDisposable
         Store = store;
         Localizer.Instance.SetLanguage(Settings.Language);
         Chat = CreateBackend(Settings.DefaultProvider);
+        RefreshChatSettings();
         SpeechServer = new AudioCppSpeechServer { ServerStarted = platform.Desktop.EndWithApp };
         SpeechServer.Configure(CreateAudioSettings());
         Voice = new LocalVoice(SpeechServer, platform.Audio);
@@ -31,11 +32,7 @@ public sealed class AppHost : IAsyncDisposable
     public LocalDictation Dictation { get; }
 
     /// <summary>Whether speech is recognized on this PC rather than by the chat site.</summary>
-    public bool UsesLocalRecording => Chat switch
-    {
-        CodexAppServerBackend => true,
-        _ => Settings.RecordingBackend == "sherpa"
-    };
+    public bool UsesLocalRecording => Chat is ILocalChatBackend || Settings.RecordingBackend == "sherpa";
 
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
     public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0
@@ -62,6 +59,7 @@ public sealed class AppHost : IAsyncDisposable
     private IChatBackend CreateBackend(string providerId) => providerId switch
     {
         CodexAppServerBackend.Id => CreateCodex(),
+        ClaudeCodeBackend.Id => CreateClaudeCode(),
         _ => new ChatBrowser(CreateBrowserOptions() with { DefaultProviderId = providerId })
             { UsesLocalVoice = _ => UsesLocalVoice }
     };
@@ -74,17 +72,24 @@ public sealed class AppHost : IAsyncDisposable
         return codex;
     }
 
-    // Websites share one browser backend; Codex has its own.
+    private ClaudeCodeBackend CreateClaudeCode()
+    {
+        var claude = new ClaudeCodeBackend { RestoreChat = Settings.ClaudeCodeChat };
+        claude.ChatOpened += id => { if (Settings.ClaudeCodeChat != id) Store.Update(s => s.ClaudeCodeChat = id); };
+        return claude;
+    }
+
+    // Only websites share a backend.
     private static string BackendKind(string providerId) =>
-        providerId == CodexAppServerBackend.Id ? providerId : "browser";
+        providerId is CodexAppServerBackend.Id or ClaudeCodeBackend.Id ? providerId : "browser";
 
     private static string BackendKind(IChatBackend chat) =>
-        chat is CodexAppServerBackend ? CodexAppServerBackend.Id : "browser";
+        chat is ILocalChatBackend local ? local.ProviderId : "browser";
 
     public void RefreshChatSettings()
     {
         if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions());
-        if (Chat is CodexAppServerBackend app) app.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
+        if (Chat is ILocalChatBackend app) app.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
     }
 
     public AudioCppSpeechServer SpeechServer { get; }
@@ -108,7 +113,7 @@ public sealed class AppHost : IAsyncDisposable
             OpeningPromptName: prompt.Name);
     }
 
-    public async Task OpenChatAsync(string providerId)
+    public async Task OpenChatAsync(string providerId, bool switchOnly = false)
     {
         await _switch.WaitAsync();
         try
@@ -118,6 +123,7 @@ public sealed class AppHost : IAsyncDisposable
             {
                 var previous = Chat;
                 Chat = CreateBackend(providerId);
+                RefreshChatSettings();
                 ChatChanged?.Invoke(Chat);
                 await previous.DisposeAsync();
                 if (_closing) return;
@@ -126,7 +132,7 @@ public sealed class AppHost : IAsyncDisposable
                 return;
             }
             RefreshChatSettings();
-            Chat.OpenChat(providerId);
+            if (!switchOnly) Chat.OpenChat(providerId);
         }
         finally { _switch.Release(); }
     }
