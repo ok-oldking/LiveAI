@@ -333,6 +333,68 @@ public class CodexAppServerTests
     }
 
     [Fact]
+    public async Task InterruptsTheOwnedTurnBeforeSendingAFollowUpFromItsCompletionHandler()
+    {
+        Server? server = null;
+        var submissions = 0;
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/turns/list": return new { data = Array.Empty<object>() };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/add":
+                    submissions++;
+                    return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    var id = $"turn{submissions}";
+                    if (submissions > 1)
+                    {
+                        server!.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "turn1", itemId = "a", delta = "Late." });
+                        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "interrupted" } });
+                    }
+                    server!.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = id, itemId = "a",
+                        delta = submissions == 1 ? "Partial." : "New answer." });
+                    if (submissions > 1)
+                        server.Notify("turn/completed", new { threadId = "t1", turn = new { id, status = "completed" } });
+                    return new { turn = new { id } };
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replies = new List<string>();
+        var speech = new List<string>();
+        chat.SendFinished += (ok, _, error) => { if (!ok) done.TrySetException(new Exception(error)); };
+        chat.ResponseChanged += (_, text) =>
+        {
+            if (text.Length > 0) replies.Add(text);
+            if (text == "Partial.") chat.RequestStopReply();
+        };
+        chat.LocalVoiceUpdated += (text, _) => speech.Add(text);
+        chat.ResponseFinished += (ok, message) =>
+        {
+            if (message == "Stopped" && submissions == 1)
+                chat.RequestSend(new ChatRequest(session.Id, "New question", [[1, 2, 3]]));
+            else done.TrySetResult(ok);
+        };
+        chat.RequestSend(new ChatRequest(session.Id, "First question", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(["Partial.", "New answer."], replies);
+        Assert.Equal(["New answer."], speech);
+        var calls = server.Calls.Where(c => c.Method is "thread/queue/add" or "turn/interrupt").ToList();
+        Assert.Equal(["thread/queue/add", "turn/interrupt", "thread/queue/add"], calls.Select(c => c.Method));
+        Assert.Equal("turn1", calls[1].Params.Str("turnId"));
+        var input = calls[2].Params.Items("input").ToList();
+        Assert.Equal("New question", input[0].Str("text"));
+        Assert.Equal("localImage", input[1].Str("type"));
+    }
+
+    [Fact]
     public async Task WaitsBehindABusyChatAndWithdrawsOnStop()
     {
         var server = new Server((method, data) => method switch

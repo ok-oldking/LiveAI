@@ -248,7 +248,9 @@ public sealed class LocalVoice : IDisposable
         {
             if (Finished) return;
             Finished = true;
-            if (!_cancel.IsCancellationRequested || !success) _owner.Completed?.Invoke(success, message);
+            // Reset has already detached this session. Its cancellation may finish
+            // after the next reply starts playing.
+            if (!_cancel.IsCancellationRequested) _owner.Completed?.Invoke(success, message);
         }
     }
 }

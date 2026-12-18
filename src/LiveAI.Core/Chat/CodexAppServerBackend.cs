@@ -310,12 +310,20 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             var turn = _turn = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
             Enqueue(async () =>
             {
-                try { await SendAsync(request, turn.Token); }
+                TurnResult result;
+                try { result = await SendAsync(request, turn.Token); }
+                catch (OperationCanceledException) when (turn.IsCancellationRequested)
+                {
+                    result = new TurnResult(false, "Stopped");
+                }
                 finally
                 {
                     lock (_gate) _turn = null;
                     turn.Dispose();
                 }
+                // A completion handler may immediately submit a follow-up.
+                if (result.Sent) ResponseFinished?.Invoke(result.Error == null, result.Error ?? "");
+                else SendFinished?.Invoke(false, request.Text, result.Error ?? "");
             });
         }
     }
@@ -325,13 +333,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         lock (_gate) _turn?.Cancel();
     }
 
-    private async Task SendAsync(ChatRequest request, CancellationToken token)
+    private async Task<TurnResult> SendAsync(ChatRequest request, CancellationToken token)
     {
         if (request.SessionId != _sessionId || _current is not { } conversation)
-        {
-            SendFinished?.Invoke(false, request.Text, "The chat changed. Check the conversation before retrying.");
-            return;
-        }
+            return new TurnResult(false, "The chat changed. Check the conversation before retrying.");
         string threadId;
         try
         {
@@ -341,13 +346,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            SendFinished?.Invoke(false, request.Text, ErrorText(error));
-            return;
+            return new TurnResult(false, ErrorText(error));
         }
         var turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, publish: true,
-            sent: () => SendFinished?.Invoke(true, request.Text, ""),
-            notSent: message => SendFinished?.Invoke(false, request.Text, message));
-        if (!turn.Sent) return;
+            sent: () => SendFinished?.Invoke(true, request.Text, ""));
+        if (!turn.Sent) return turn;
         if (turn.Error == null) _reply?.Finish();
         _reply = null;
         if (turn.Error == null && conversation.ThreadId == null)
@@ -359,14 +362,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             catch (CodexAppServerException) { Log.Warning("Could not refresh the new Codex chat title."); }
         }
-        ResponseFinished?.Invoke(turn.Error == null, turn.Error ?? "");
+        return turn;
     }
 
     private sealed record TurnResult(bool Sent, string? Error);
 
     /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token, bool publish, Action? sent = null, Action<string>? notSent = null)
+        CancellationToken token, bool publish, Action? sent = null)
     {
         using var images = new CodexImageFiles();
         var clientId = Guid.NewGuid().ToString();
@@ -385,13 +388,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
         {
-            var message = ErrorText(error);
-            notSent?.Invoke(message);
-            return new TurnResult(false, message);
+            return new TurnResult(false, ErrorText(error));
         }
         catch (OperationCanceledException)
         {
-            notSent?.Invoke("Stopped");
             return new TurnResult(false, "Stopped");
         }
         sent?.Invoke();

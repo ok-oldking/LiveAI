@@ -15,6 +15,10 @@ and is organised so macOS and Linux can be added without touching the chat logic
 | Hold **Right Ctrl** | Talk; only your words are sent |
 | Tap **Right Shift** | Add a screenshot to the next message (expires after a minute) |
 
+While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
+Press **Enter** or click **Send** to interrupt the reply and send the new message in the
+same chat. The partial reply stays in the overlay. Clear the text to bring **Stop** back.
+
 On first start the settings window opens on **Chat and browser**: show the browser, sign in to
 ChatGPT or Gemini once, and you are set. Settings from the Python app
 (`%APPDATA%\Live GPT\config.json`) and its browser profile, with your ChatGPT and Gemini
@@ -75,7 +79,8 @@ and the final answer as Desktop saves them. Desktop may show its own notificatio
 LiveAI streams text directly for chats loaded in its own app server. For other chats, it
 gives Desktop two seconds to pick up the message before trying to start the reply itself.
 Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing. It can't
-stop a reply Codex Desktop is writing. LiveAI declines any approval request in replies it writes,
+stop a reply Codex Desktop is writing. In that case LiveAI stops following the old reply
+and adds the new message to Desktop's queue. LiveAI declines any approval request in replies it writes,
 so review approvals in Codex Desktop.
 
 **Read aloud.** With audio.cpp selected, LiveAI skips tables and code blocks and reads the surrounding text.

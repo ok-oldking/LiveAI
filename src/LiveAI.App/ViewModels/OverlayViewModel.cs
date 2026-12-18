@@ -42,6 +42,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     private byte[]? _dictationPicture;
     private bool _localDictation;
     private bool _readCodexReply;
+    // Backends serialize turns. Ignore the interrupted turn's remaining events until
+    // its send fails or its response finishes, then submit the replacement.
+    private bool _stopping;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    private ChatRequest? _followUp;
 
     // Screenshots the user added with the add-screenshot shortcut.
     private string? _addedScreenshotTabId;
@@ -120,7 +125,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private ChatSession? _session;
     [ObservableProperty] private CaptureSource? _selectedCaptureSource;
-    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private string _composerText = "";
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowStop))]
+    private string _composerText = "";
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _statusIsError;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
@@ -179,7 +186,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public int PetIdleSeconds => Settings.PetIdleSeconds;
 
     public bool IsBusy => IsReplyPending || IsReading;
-    public bool ShowStop => (IsReplyPending || IsReading) && !IsDictating;
+    public bool ShowStop => IsBusy && !IsDictating && string.IsNullOrWhiteSpace(ComposerText);
     public bool IsListening => Dictation == DictationPhase.Listening;
     public bool IsDictating => Dictation != DictationPhase.Idle;
     public bool HasAttachments => AttachedCount > 0;
@@ -319,11 +326,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.SendFinished += (success, text, message) => Post(() =>
         {
+            if (_stopping)
+            {
+                if (!success) FinishInterruption();
+                return;
+            }
             if (!success && IsCodexChat && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
         });
         chat.ResponseChanged += (activity, text) => Post(() =>
         {
+            if (_stopping) return;
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
         });
@@ -334,6 +347,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
+            if (_stopping) return;
             ReplyHtml = html;
             if (!links.SequenceEqual(Links))
             {
@@ -343,6 +357,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.ResponseFinished += (success, message) => Post(() =>
         {
+            if (_stopping) { FinishInterruption(); return; }
             if (_readCodexReply)
             {
                 _readCodexReply = false;
@@ -372,8 +387,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (ReferenceEquals(_host.Chat, web)) action();
         });
-        web.LocalVoiceUpdated += (text, final) => Post(() => _host.Voice.Update(text, final));
-        web.LocalVoiceAnnouncement += message => Post(() => _host.Voice.Announce(T(message)));
+        web.LocalVoiceUpdated += (text, final) => Post(() => { if (!_stopping) _host.Voice.Update(text, final); });
+        web.LocalVoiceAnnouncement += message => Post(() => { if (!_stopping) _host.Voice.Announce(T(message)); });
         web.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
         web.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
         web.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
@@ -385,7 +400,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
         _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
         _host.Dictation.Finished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
-        _host.Voice.Started += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
+        _host.Voice.Started += _ => Post(() =>
+        {
+            if (!_host.Voice.IsPlaying) return;
+            IsReading = true;
+            ReadingProgress = 0;
+        });
         // Only Started turns reading on: a late progress update must not revive a finished reading.
         _host.Voice.Progress += (_, fraction) => Post(() => { if (IsReading) ReadingProgress = fraction; });
         _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
@@ -497,6 +517,8 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ClearConversation()
     {
+        _stopping = false;
+        FollowUp = null;
         History.Clear();
         Prompt = "";
         PromptPictures = [];
@@ -979,12 +1001,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         RestoreFocusRequested?.Invoke();
     }
 
-    private bool CanSend() => PendingProject == null && Session is not null && !string.IsNullOrWhiteSpace(ComposerText);
+    private bool CanSend() => PendingProject == null && Session is not null && FollowUp == null
+        && !string.IsNullOrWhiteSpace(ComposerText);
 
     private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
         byte[]? attachedPicture = null)
     {
-        if (IsCodexChat && IsReplyPending) { ShowError("Finish the current Codex reply first."); return; }
         text = text.Trim();
         if (PendingProject != null || Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0) return;
@@ -1006,31 +1028,40 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
 
-        if (PendingProject != null || Session != tab || (IsCodexChat && IsReplyPending)) return;
+        if (PendingProject != null || Session != tab || FollowUp != null) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
         else if (screenshotAttached && attachedPicture is not null) pictures.Add(attachedPicture);
-        var shown = pictures.Select(DataUrl).ToList();
+        var request = new ChatRequest(tab.Id, text, pictures, UseStagedAttachments: screenshot is null);
+        ForgetAddedScreenshots(clearInBrowser: false);
+        ComposerText = "";
+        StopPlayback(announce: false);
+        if (IsReplyPending)
+        {
+            FollowUp = request;
+            InterruptReply();
+            return;
+        }
+        StartReply(request);
+    }
 
+    private void StartReply(ChatRequest request)
+    {
         ArchiveCurrentExchange();
-        if (ConversationTitle == T("New conversation")) ConversationTitle = text.ReplaceLineEndings(" ");
-        Prompt = text;
-        PromptPictures = shown;
+        if (ConversationTitle == T("New conversation")) ConversationTitle = request.Text.ReplaceLineEndings(" ");
+        Prompt = request.Text;
+        PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ReplyText = "";
         ReplyHtml = "";
         ReplyActivity = T("Sending…");
         Links.Clear();
-        ComposerText = "";
         IsReplyPending = true;
         SetStatus(T("Sending…"));
-        _host.Voice.Reset();
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
         _readCodexReply = IsCodexChat && _host.UsesLocalVoice;
-        var preserve = screenshot is null;
-        ForgetAddedScreenshots(clearInBrowser: false);
-        _host.Chat.RequestSend(new ChatRequest(tab.Id, text, pictures, preserve));
+        _host.Chat.RequestSend(request);
     }
 
     private void OnSendFinished(bool success, string message)
@@ -1070,10 +1101,42 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void Stop()
     {
         Log.Info("Stop requested for the current reply");
-        _host.Chat.RequestStopReply();
         StopPlayback(announce: true);
-        IsReplyPending = false;
-        ReplyActivity = "";
+        if (FollowUp is { } pending)
+        {
+            FollowUp = null;
+            ComposerText = pending.Text;
+            if (pending.Pictures.Count > 0 && !HasAddedScreenshots(pending.SessionId))
+            {
+                _addedScreenshotTabId = pending.SessionId;
+                _addedPictures.AddRange(pending.Pictures);
+                AttachedCount = _addedPictures.Count;
+                PendingPictures = _addedPictures.Select(DataUrl).ToList();
+                _addedScreenshotTimer.Start();
+                if (!pending.UseStagedAttachments)
+                    foreach (var picture in pending.Pictures) Web?.RequestAddScreenshot(pending.SessionId, picture);
+            }
+        }
+        if (IsReplyPending) InterruptReply();
+    }
+
+    private void InterruptReply()
+    {
+        if (_stopping) return;
+        _stopping = true;
+        ReplyActivity = T("Stopping the previous reply…");
+        SetStatus(ReplyActivity);
+        _host.Chat.RequestStopReply();
+    }
+
+    private void FinishInterruption()
+    {
+        _stopping = false;
+        var request = FollowUp;
+        FollowUp = null;
+        if (request != null && request.SessionId == Session?.Id && PendingProject == null)
+            StartReply(request);
+        else OnResponseFinished(false, "Stopped");
     }
 
     private void StopPlayback(bool announce)

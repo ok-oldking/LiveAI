@@ -796,6 +796,7 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
     /// <summary>Stop the reply being written or read aloud.</summary>
     public void RequestStopReply() => Enqueue(async () =>
     {
+        var pending = _pendingSend;
         _pendingSend = null;
         var response = _activeResponse;
         var reading = _activeReading;
@@ -803,9 +804,10 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
         _activeReading = null;
         if (response is not null)
         {
-            await ProviderFor(response.Page).StopGeneratingAsync(response.Page);
-            ResponseFinished?.Invoke(false, "Stopped");
+            try { await ProviderFor(response.Page).StopGeneratingAsync(response.Page); }
+            finally { ResponseFinished?.Invoke(false, "Stopped"); }
         }
+        else if (pending != null) SendFinished?.Invoke(false, pending.Text, "Stopped");
         if (reading is not null)
         {
             try { await reading.Page.EvaluateAsync(PageScripts.MediaStop); } catch (PlaywrightException) { }
@@ -1053,8 +1055,8 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
             if (spoken.Length == 0)
             {
                 // Nothing but code: show it, read nothing.
-                ResponseFinished?.Invoke(true, "Reply complete");
                 LocalVoiceUpdated?.Invoke("", true);
+                ResponseFinished?.Invoke(true, "Reply complete");
                 return;
             }
             Log.Info($"Reply is stable; handing it to local voice characters={spoken.Length}");
@@ -1067,6 +1069,7 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
             _activeReading = new ActiveReading(response.Page, snapshot.Text);
             ReadingStarted?.Invoke("Preparing Read aloud…");
             ReadingProgress?.Invoke(snapshot.Text, 0);
+            ResponseFinished?.Invoke(true, "Reply complete");
         }
         else
         {
