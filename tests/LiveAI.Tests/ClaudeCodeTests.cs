@@ -161,17 +161,92 @@ public sealed class ClaudeCodeTests : IDisposable
         const string instructions = "Give one hint at a time. For now, reply Ready.";
         backend.OpenProjectChat(draft.Id, project, new("guide", "Game guide", instructions));
         var next = await opened.Reader.ReadAsync(timeout.Token);
-        Assert.Equal(project, next.Project);
+        Assert.Equal("liveai-Game guide", next.Project!.Name);
+        Assert.True(Directory.Exists(next.Project.Id));
         Assert.Empty(next.History!);
         // The CLI runs on the same worker as project requests.
         backend.RequestProjects(next.Id);
         await projects.Reader.ReadAsync(timeout.Token);
         var call = Assert.Single(calls);
-        Assert.Equal(project.Id, call.Folder);
+        Assert.Equal(next.Project.Id, call.Folder);
         Assert.Equal(instructions, call.Request.Text);
         Assert.Empty(call.Request.Pictures);
         Assert.Empty(speech);
         Assert.True(backend.OpeningPrompt.IsNone);
+
+        backend.OpeningPrompt = new("hints", "无剧透提示", "Give hints only.");
+        backend.OpenChat(backend.ProviderId);
+        var hints = await opened.Reader.ReadAsync(timeout.Token);
+        Assert.Equal("liveai-无剧透提示", hints.Project!.Name);
+        backend.RequestProjects(hints.Id);
+        Assert.Equal(hints.Project, Assert.Single(await projects.Reader.ReadAsync(timeout.Token)));
+        Assert.Equal(hints.Project.Id, calls.Last().Folder);
+        Assert.Equal("Give hints only.", calls.Last().Request.Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstClaudeQuestionCreatesThePromptProjectAndResumesTheSetupSession(bool pickProject)
+    {
+        var calls = new List<(string Id, string Cwd, string Text)>();
+        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused", (command, request, id, sent, update, _) =>
+        {
+            var cwd = command.WorkingDirectory;
+            calls.Add((id, cwd, request.Text));
+            var file = Path.Combine(_root.CreateSubdirectory("projects/test").FullName, id + ".jsonl");
+            File.AppendAllText(file, JsonSerializer.Serialize(new
+            {
+                type = "user", cwd, sessionId = id, uuid = Uuid(), message = new { content = request.Text }
+            }) + "\n");
+            sent();
+            update(calls.Count == 1 ? "Ready." : "Answer.");
+            return Task.CompletedTask;
+        });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var sessions = Channel.CreateUnbounded<ChatSession>();
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replies = new List<string>();
+        backend.SessionChanged += s => { if (s != null) sessions.Writer.TryWrite(s); };
+        backend.SendFinished += (ok, _, error) => { if (!ok) done.TrySetResult(error); };
+        backend.ResponseFinished += (_, error) => done.TrySetResult(error);
+        backend.ResponseChanged += (_, reply) => replies.Add(reply);
+        backend.Start();
+        var draft = await sessions.Reader.ReadAsync(timeout.Token);
+        backend.OpeningPrompt = new("a", "Coach", "Give hints.");
+        if (pickProject)
+        {
+            backend.SwitchProject(draft.Id, backend.LiveAIProject());
+            draft = await sessions.Reader.ReadAsync(timeout.Token);
+            Assert.Empty(calls);
+        }
+        backend.RequestSend(new(draft.Id, "Question?", []));
+        Assert.Equal("", await done.Task.WaitAsync(timeout.Token));
+        var started = pickProject ? draft : await sessions.Reader.ReadAsync(timeout.Token);
+        Assert.Equal(draft.Id, started.Id);
+        Assert.Equal("liveai-Coach", started.Project!.Name);
+        Assert.Equal(["Give hints.", "Question?"], calls.Select(c => c.Text));
+        Assert.All(calls, call => Assert.Equal(started.Project.Id, call.Cwd));
+        Assert.Equal(calls[0].Id, calls[1].Id);
+        Assert.Equal(["Answer."], replies);
+    }
+
+    [Fact]
+    public async Task PromptNamesStayWithinTheManagedDirectory()
+    {
+        await using var backend = new CodexAppServerBackend();
+        var root = Path.GetDirectoryName(backend.LiveAIProject().Id);
+        var first = backend.LiveAIProject(new("a", "../Hints", "One"));
+        var second = backend.LiveAIProject(new("b", "..:Hints", "Two"));
+        var longName = backend.LiveAIProject(new("c", new string('x', 300), "Three"));
+        Assert.NotEqual(first.Id, second.Id);
+        foreach (var project in new[] { first, second, longName })
+        {
+            Assert.True(LocalProjects.IsManaged(project));
+            Assert.Equal(root, Path.GetDirectoryName(Path.GetFullPath(project.Id)));
+            Assert.StartsWith("liveai-", project.Name);
+            Assert.True(project.Name.Length < 100);
+        }
     }
 
     [Fact]

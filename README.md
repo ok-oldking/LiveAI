@@ -35,7 +35,7 @@ title to see the full name. Use **New chat** to start a separate conversation.
   the latest activity time when available and otherwise follows the order in the
   project's chat list. The selection also filters **Recent chats** and sets where
   **New chat** opens. Choose **None** to clear the filter and keep the current chat open.
-- **Codex** and **Claude Code** offer a **LiveAI** project even before your first chat.
+- **Codex** and **Claude Code** offer a local project named after the selected prompt.
   They also list local workspace folders with saved chats. Hover over a project to see its path.
   ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
   checks its page in a temporary background tab. Gemini offers **None**.
@@ -64,18 +64,26 @@ as administrator too (LiveAI warns when this happens).
 
 ### Start a LiveAI project chat
 
-For Codex or Claude Code, choose **Project → LiveAI**. The first time you use it, LiveAI
-creates `projects/LiveAI` under its settings directory. The two providers share the folder
-and keep separate conversations. Selecting the project opens its latest chat or a blank
-draft without sending anything. Choose **Prompt**, then **New chat** to send your selected
-opening instructions.
+In Codex or Claude Code, choose **Prompt**, then **New chat**. LiveAI creates or reuses
+`liveai-{prompt_name}`. For example, **Game guide** opens a new conversation in
+`liveai-Game guide`. If you have no saved chats, you can simply ask your first question.
+LiveAI sends the selected instructions once before that question. Changing the prompt
+leaves the current conversation alone. A workspace you explicitly pick outside LiveAI's
+projects takes precedence until you clear the project selection.
+
+Codex registers a local project with the app server when supported. Older versions
+use the workspace folder alone. Claude Code groups sessions by that same folder under
+`projects` in LiveAI's settings directory. Each provider keeps its own chat history.
+These projects are local to this computer. LiveAI doesn't create cloud projects in
+ChatGPT or Claude.ai. With **Prompt → None**, LiveAI skips setup and uses the current
+folder or the original **LiveAI** folder if there's no current project.
 
 In C#, use the active `ILocalChatBackend` and the current `ChatSession` to start a chat
 with a one-time custom prompt. This leaves the prompt selected in the overlay unchanged.
 
 ```csharp
 var prompt = new ChatPrompt("guide", "Game guide", "Give one hint at a time. For now, reply Ready.");
-backend.OpenProjectChat(session.Id, backend.LiveAIProject(), prompt);
+backend.OpenProjectChat(session.Id, backend.LiveAIProject(prompt), prompt);
 ```
 
 ### Use Codex
@@ -84,8 +92,8 @@ LiveAI works with the local Codex chats that Codex Desktop and the Codex CLI sha
 It runs `codex app-server` from the Codex CLI, so install the CLI and make sure `codex` is on PATH.
 
 1. In **Settings → Chat and browser**, set **Chat provider** to **Codex**. The page becomes **Chat**.
-2. Choose **Project** in the overlay, then click the conversation name to reopen a chat
-   or choose **New chat**. LiveAI loads the last 10 turns of a chat.
+2. Choose **Prompt** and **New chat** in the overlay, or click the conversation name
+   to reopen a chat. LiveAI loads the last 10 turns of a chat.
 3. Type a prompt or hold a talk shortcut. Speech is always recognized on this PC.
    Add screenshots with the camera button or **Right Shift**; typed prompts capture nothing automatically.
 4. **Model** in the overlay applies to new chats and to messages LiveAI answers itself.
@@ -117,7 +125,7 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
    native `claude.exe` on PATH, the one in `~/.local/bin`, or the copy bundled with Claude Desktop
    on Windows. No separate SDK is required.
 2. Choose **Claude Code** under **Settings → Chat and browser → Chat provider**. In the overlay,
-   choose **Project**, then open **Recent chats** or **New chat**. The list includes local
+   choose **Prompt** and **New chat**, or open **Recent chats**. The list includes local
    Claude Code CLI and Desktop **Code** sessions. Regular Claude Chat and cloud sessions are separate.
 3. Under **Recording**, download a local speech model if needed. Hold **Right Ctrl** for speech
    alone or **Right Alt** to include a screenshot. Only the transcript and any requested images

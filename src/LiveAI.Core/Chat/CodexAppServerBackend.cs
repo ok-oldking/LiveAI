@@ -16,7 +16,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public string ProviderId => Id;
     private const string Source = "Codex";
     private const string Busy = "Finish the current Codex reply first.";
-    private const string NoProject = "Choose a project before starting a chat.";
     private const string Unavailable = "Could not reach the Codex app server.";
     // Desktop gets first pickup. An active writer still prevents a local resume after this window.
     internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
@@ -28,6 +27,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private readonly Channel<(string Method, JsonElement Params)> _events = Channel.CreateUnbounded<(string, JsonElement)>();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _gate = new();
+    private readonly PromptHistory _prompts = new(Path.Combine(AppPaths.ConfigDirectory, "codex-prompts.json"));
     private Task? _worker;
     private ICodexAppServer? _server;
     private bool _legacyHistory;
@@ -37,7 +37,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private string _model = "";
 
     /// <summary>A saved chat, or a draft that becomes one when the first message is sent.</summary>
-    private sealed record Conversation(string? ThreadId, string Title, ChatProject? Project);
+    private sealed record Conversation(string? ThreadId, string Title, ChatProject? Project, bool UsePromptOnSend = false);
 
     public CodexAppServerBackend() : this(async token => await CodexAppServer.StartAsync(token)) { }
 
@@ -142,9 +142,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         SessionChanged?.Invoke(null);
         ConnectionChanged?.Invoke(false);
         await DropServerAsync();
-        if (reopen is { ThreadId: null, Project: { } project })
+        if (reopen is { ThreadId: null, Project: not null })
         {
-            Connect(new Conversation(null, "", project), []);
+            Connect(reopen, []);
             return;
         }
         var threadId = reopen?.ThreadId ?? (RestoreChat.Length > 0 ? RestoreChat : null);
@@ -162,11 +162,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         var latest = (await ListThreadsAsync(null, 1)).FirstOrDefault();
         if (latest.ValueKind == JsonValueKind.Object) await OpenThreadAsync(latest.Str("id"));
-        else Connect(new Conversation(null, "", null), []);
+        else Connect(new Conversation(null, "", null, UsePromptOnSend: true), []);
     });
 
-    /// <summary>Starts a chat in the current project, sending the opening prompt if one is chosen.</summary>
-    public void OpenChat(string providerId) => Enqueue(() => StartChatAsync(_current?.Project, OpeningPrompt));
+    public void OpenChat(string providerId)
+    {
+        var prompt = OpeningPrompt;
+        Enqueue(() => StartChatAsync(LocalProjects.HasInstructions(prompt) ? null : _current?.Project, prompt));
+    }
 
     public void OpenProjectChat(string sessionId, ChatProject project) => OpenProjectChat(sessionId, project, OpeningPrompt);
 
@@ -183,33 +186,28 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         LocalProjects.EnsureWorkspace(project);
         var latest = (await ListThreadsAsync(project.Id, 1)).FirstOrDefault();
         if (latest.ValueKind == JsonValueKind.Object) await OpenThreadAsync(latest.Str("id"));
-        else Connect(new Conversation(null, "", project), []);
+        else Connect(new Conversation(null, "", project, UsePromptOnSend: true), []);
     });
 
     private async Task StartChatAsync(ChatProject? project, ChatPrompt? openingPrompt)
     {
-        if (project == null) throw new ChatError(NoProject);
-        LocalProjects.EnsureWorkspace(project);
-        if (openingPrompt is not { IsNone: false } prompt || string.IsNullOrWhiteSpace(prompt.Text))
+        project = this.ForNewChat(project, openingPrompt);
+        if (!LocalProjects.HasInstructions(openingPrompt))
         {
             Connect(new Conversation(null, "", project), []);
             return;
         }
         _sessionId = null;
         SessionChanged?.Invoke(null);
-        StatusChanged?.Invoke("Sending the opening prompt…");
-        var threadId = await CreateThreadAsync(project);
-        var turn = await RunTurnAsync(threadId, prompt.Text, [], _shutdown.Token, publish: false);
-        if (turn.Error != null) throw new ChatError(turn.Error);
-        await OpenThreadAsync(threadId, hidePrompt: prompt.Text);
+        var threadId = await CreateThreadAsync(project, openingPrompt, _shutdown.Token);
+        await OpenThreadAsync(threadId);
     }
 
-    private async Task OpenThreadAsync(string threadId, string? hidePrompt = null)
+    private async Task OpenThreadAsync(string threadId)
     {
         var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread");
         var turns = await ReadTurnsAsync(threadId, _shutdown.Token, "full", limit: 10);
-        IReadOnlyList<ChatMessage> history = CodexThreads.History(turns.AsEnumerable().Reverse());
-        if (hidePrompt != null) history = PromptHistory.WithoutPrompt(history, hidePrompt);
+        var history = _prompts.VisibleHistory(threadId, CodexThreads.History(turns.AsEnumerable().Reverse()));
         if (thread.Str("model") is { Length: > 0 } model) _model = model;
         Connect(new Conversation(threadId, CodexThreads.Title(thread), CodexThreads.Project(thread)),
             history.Select(CodexReply.Format).ToList());
@@ -228,11 +226,43 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         ModelStateChanged?.Invoke(session, new ModelPickerState([], _model));
     }
 
-    private async Task<string> CreateThreadAsync(ChatProject project)
+    private async Task<string> CreateThreadAsync(ChatProject project, ChatPrompt? prompt, CancellationToken token)
     {
-        object parameters = _model.Length > 0 ? new { cwd = project.Id, model = _model } : new { cwd = project.Id };
-        var thread = (await CallAsync("thread/start", parameters)).Prop("thread");
-        return thread.Str("id") is { Length: > 0 } id ? id : throw new ChatError(Unavailable);
+        var parameters = new Dictionary<string, string> { ["cwd"] = project.Id };
+        if (_model.Length > 0) parameters["model"] = _model;
+        if (LocalProjects.IsManaged(project))
+        {
+            try
+            {
+                // The app server reuses the native project for the same key, including after a restart.
+                var created = await CallAsync("project/create", new
+                {
+                    idempotencyKey = "liveai-" + LocalProjects.Fingerprint(project.Id.ToUpperInvariant()),
+                    name = project.Name,
+                    roots = new[] { new { path = project.Id } },
+                    metadata = new { source = "liveai" }
+                }, token);
+                if (created.Prop("project").Str("id") is not { Length: > 0 } projectId) throw new ChatError(Unavailable);
+                parameters["projectId"] = projectId;
+            }
+            catch (CodexAppServerException e) when (e.Refused && (e.Code == -32601 ||
+                e.Message.Contains("unknown variant", StringComparison.OrdinalIgnoreCase) ||
+                e.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase) ||
+                e.Message.Contains("method not found", StringComparison.OrdinalIgnoreCase)))
+            {
+                Log.Info("Codex lacks project/create. Using the local project folder.");
+            }
+        }
+        var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
+        if (thread.Str("id") is not { Length: > 0 } id) throw new ChatError(Unavailable);
+        if (LocalProjects.HasInstructions(prompt))
+        {
+            StatusChanged?.Invoke("Sending the opening prompt…");
+            var turn = await RunTurnAsync(id, prompt.Text, [], token, publish: false);
+            if (turn.Error != null) throw new ChatError(turn.Error);
+            _prompts.Remember(id, prompt.Text, prompt.Name);
+        }
+        return id;
     }
 
     private async Task<List<JsonElement>> ListThreadsAsync(string? cwd, int limit)
@@ -264,7 +294,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             var chats = threads.Select(thread =>
             {
                 var scope = CodexThreads.Project(thread);
-                return new RecentChat(CodexThreads.Title(thread), thread.Str("id"), [],
+                return new RecentChat(CodexThreads.Title(thread), thread.Str("id"), _prompts.Names(thread.Str("id")),
                     thread.Str("id") == _current?.ThreadId, scope == null ? Source : $"{Source} · {scope.Name}", Scope: scope);
             }).ToList();
             RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
@@ -342,9 +372,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         string threadId;
         try
         {
-            threadId = conversation.ThreadId ?? await CreateThreadAsync(conversation.Project ?? throw new ChatError(NoProject));
-            _current = conversation with { ThreadId = threadId };
-            if (conversation.ThreadId == null) ChatOpened?.Invoke(threadId);
+            if (conversation.ThreadId != null) threadId = conversation.ThreadId;
+            else
+            {
+                // With no saved chats the user can ask directly, without choosing a folder first.
+                var prompt = conversation.UsePromptOnSend ? this.PromptForDraft(conversation.Project) : null;
+                var project = conversation.Project ?? this.ForNewChat(null, prompt);
+                threadId = await CreateThreadAsync(project, prompt, token);
+                _current = conversation with { ThreadId = threadId, Project = project };
+                if (conversation.Project == null)
+                    SessionChanged?.Invoke(new ChatSession(request.SessionId, Id, [], $"Codex · {project.Name}", Project: project));
+                ChatOpened?.Invoke(threadId);
+            }
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

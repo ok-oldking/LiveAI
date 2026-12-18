@@ -83,6 +83,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
             IsConnected = false;
             PendingProject = null;
+            _chosenProject = null;
             SelectedProject = null;
             OnChatSessionChanged(null);
             OnPropertyChanged(nameof(IsLocalChat));
@@ -418,6 +419,13 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnChatSessionChanged(ChatSession? session)
     {
+        // A first question can attach a workspace to this draft while the reply is pending.
+        if (IsLocalChat && session != null && session.Id == Session?.Id)
+        {
+            Session = session;
+            SelectedProject = session.Project;
+            return;
+        }
         Session = session;
         ModelLoadError = "";
         OnPropertyChanged(nameof(HasModelPicker));
@@ -434,6 +442,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
+        // Restoring a conversation does not opt its workspace into future prompt chats.
+        if (PendingProject != null || _chosenProject != session.Project)
+            _chosenProject = PendingProject == session.Project ? session.Project : null;
         SelectedProject = session.Project;
         PendingProject = null;
         ModelLabel = IsLocalChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
@@ -462,6 +473,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public event Action<IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
     private IReadOnlyList<ChatProject> _loadedProjects = [];
     private string? _loadedProjectsProvider;
+    private ChatProject? _chosenProject;
 
     /// <summary>Projects to show while a fresh list loads: only those last loaded for this chat site.</summary>
     public IReadOnlyList<ChatProject> CachedProjects =>
@@ -474,8 +486,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public void SwitchProject(ChatProject? project)
     {
-        if (!CanNavigate || project == SelectedProject) return;
-        if (project == null) { SelectedProject = null; return; }
+        if (!CanNavigate) return;
+        if (project == SelectedProject) { _chosenProject = project; return; }
+        if (project == null) { _chosenProject = SelectedProject = null; return; }
         if (Session is not { } session || _host.Chat is not IChatHistory history) return;
         // Immediately acknowledge the selection. Only the verified session can receive input.
         PendingProject = project;
@@ -559,12 +572,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_refreshingPrompts || value is null || value.Value == prompts.SelectedId) return;
         _host.Store.Update(_ => prompts.SelectedId = value.Value);
         _host.RefreshChatSettings();
+        if (IsLocalChat) _loadedProjects = [];
     }
 
     [RelayCommand]
     private Task NewChatAsync()
     {
-        if (SelectedProject != null && _host.Chat is IChatHistory history)
+        if (SelectedProject != null && _host.Chat is IChatHistory history && (!IsLocalChat || _chosenProject != null))
         {
             if (Session == null) { ShowError("Wait for the chat to be ready"); return Task.CompletedTask; }
             _host.RefreshChatSettings();

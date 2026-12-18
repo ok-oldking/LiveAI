@@ -122,7 +122,7 @@
             <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
               <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
-                <TextBlock IsVisible="{Binding IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'Choose a project in the overlay, then hold your shortcut in any game and ask a question.'}" />
+                <TextBlock IsVisible="{Binding IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'Choose a prompt and select New chat to create or reuse its local project. Hold your shortcut in any game to ask a question.'}" />
                 <TextBlock IsVisible="{Binding !IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'LiveAI talks to ChatGPT or Gemini in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question.'}" />
               </StackPanel>
             </Border>

@@ -14,9 +14,10 @@ internal interface ICodexAppServer : IAsyncDisposable
 }
 
 /// <summary>A failed app-server call. <see cref="Refused"/> means the server answered with an error and is still running.</summary>
-internal sealed class CodexAppServerException(string message, bool refused = false) : Exception(message)
+internal sealed class CodexAppServerException(string message, bool refused = false, int? code = null) : Exception(message)
 {
     public bool Refused { get; } = refused;
+    public int? Code { get; } = code;
 }
 
 /// <summary>Runs <c>codex app-server</c> over stdio. LiveAI never approves anything a turn asks for.</summary>
@@ -96,7 +97,8 @@ internal sealed class CodexAppServer : ICodexAppServer
             await WriteAsync(new { jsonrpc = "2.0", id, method, @params = parameters }, token);
             var response = await reply.Task.WaitAsync(token);
             if (response.Prop("error") is { ValueKind: JsonValueKind.Object } error)
-                throw new CodexAppServerException(error.Str("message", "The Codex app server refused the request."), refused: true);
+                throw new CodexAppServerException(error.Str("message", "The Codex app server refused the request."), refused: true,
+                    code: error.Prop("code") is { ValueKind: JsonValueKind.Number } code && code.TryGetInt32(out var n) ? n : null);
             return response.Prop("result");
         }
         finally { _pending.TryRemove(id, out _); }

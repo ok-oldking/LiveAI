@@ -8,7 +8,7 @@ public static class ChineseCatalog
         // Local providers
         ["Connecting to Claude Code…"] = "正在连接 Claude Code…",
         ["Reopen the last local chat at launch."] = "启动时重新打开上次的本地对话。",
-        ["Choose a project in the overlay, then hold your shortcut in any game and ask a question."] = "在悬浮窗中选择项目，然后在任意游戏中按住快捷键提问。",
+        ["Choose a prompt and select New chat to create or reuse its local project. Hold your shortcut in any game to ask a question."] = "选择提示词并点击“新对话”，即可创建或复用对应的本地项目。在任意游戏中按住快捷键即可提问。",
         ["Choose a local Code project and chat in the overlay. LiveAI runs Claude Code in the background with tools disabled and recognizes speech on this PC."] =
             "在悬浮窗中选择本地 Code 项目和对话。LiveAI 在后台运行 Claude Code，禁用工具并在本机识别语音。",
         ["Install Claude Code or Claude Desktop and sign in to Claude Code."] = "请安装 Claude Code 或 Claude 桌面版，并登录 Claude Code。",
@@ -28,7 +28,6 @@ public static class ChineseCatalog
         ["Waiting for Codex…"] = "正在等待 Codex…",
         ["Waiting for Codex Desktop…"] = "正在等待 Codex 桌面版…",
         ["Finish the current Codex reply first."] = "请等待 Codex 完成当前回复。",
-        ["Choose a project before starting a chat."] = "请先选择项目再开始对话。",
         ["Could not reach the Codex app server."] = "无法连接 Codex app server。",
         ["The Codex reply timed out."] = "等待 Codex 回复超时。",
         ["Install the Codex CLI and make sure codex is on PATH."] = "请安装 Codex CLI，并确保 codex 在 PATH 中。",
