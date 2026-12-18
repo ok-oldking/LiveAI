@@ -3,6 +3,21 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.1.3
+
+- Use Codex or Claude Code from the overlay with local speech recognition, streaming replies,
+  screenshots and recent chats. Choose a prompt and start a new chat to reuse its local
+  `liveai-{prompt_name}` project.
+- Send a follow-up while the assistant is replying. When you start typing, the Stop button
+  changes to Send.
+- Local read-aloud skips tables and code blocks. Fixed repeated speech as Codex replies stream in.
+- Switching Codex projects clears the previous conversation from the overlay before showing
+  the selected project's latest chat or an empty draft.
+- Preview and remove screenshots before sending, zoom in on pictures, and copy code blocks
+  directly from replies.
+- Choose opening prompts separately for English and Simplified Chinese, and search for projects
+  from the overlay.
+
 ## v0.1.2
 
 - Updating through Mirror酱 downloaded the whole package instead of reading the changed files out of
