@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using LiveAI.Core.Chat;
 using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
 
@@ -61,6 +62,56 @@ public class LocalVoiceTests
         Assert.Equal(["First.", "Still writing"], synth.Sentences);
         Assert.Equal([0.1f, 0.2f, 0.1f, 0.2f], output.Samples);
         Assert.Equal(1, output.Opens);
+    }
+
+    [Fact]
+    public async Task CodexSpeaksProseOnceAcrossDeltasMessageCompletionAndTurnCompletion()
+    {
+        var synth = new Synthesizer();
+        var output = new Output();
+        using var voice = new LocalVoice(synth, output);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, _) => done.TrySetResult(ok);
+        var reply = new CodexReply(voice.Update);
+        const string markdown = "**Checking.**\n\nName. | Value?\n:--- | ---:\nFirst! | 3.5\n\n"
+                                + "```text\n/target Lorekeeper Lydros\n\nAnother line.\n```\n\n"
+                                + "**See [docs.](https://example.org)\nOpen file.txt.**\n\n"
+                                + "| 名称。 | 数量 |\n| --- | --- |\n| 苹果。 | 3 |\n\nDone. Done. Last line";
+        for (var i = 1; i <= markdown.Length; i++)
+            reply.Update(markdown[..i], streaming: true);
+        await output.FirstChunk.Task.WaitAsync(Timeout);
+        Assert.Equal(["Checking."], synth.Sentences);
+        var display = reply.Update(markdown, streaming: false);
+        Assert.Contains("苹果", display.Text);
+        Assert.Contains("<table>", display.Html);
+        Assert.Contains("/target Lorekeeper Lydros", display.Text);
+        Assert.Contains("<pre><code class=\"language-text\">", display.Html);
+        reply.Finish();
+        synth.Continue.SetResult();
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(["Checking.", "See docs.", "Open file.txt.", "Done.", "Done.", "Last line"], synth.Sentences);
+    }
+
+    [Theory]
+    [InlineData("| First! | Second. |\r\n| --- | --- |\r\n| A. | B. |")]
+    [InlineData("```text\n/target Lorekeeper Lydros\n```")]
+    [InlineData("```\nUnfinished.\n\nStill code.")]
+    [InlineData("    Indented code.")]
+    public async Task CodexTableOrCodeOnlyReplyFinishesWithoutOpeningAudio(string markdown)
+    {
+        var synth = new Synthesizer();
+        var output = new Output();
+        using var voice = new LocalVoice(synth, output);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, _) => done.TrySetResult(ok);
+        synth.Continue.SetResult();
+        var reply = new CodexReply(voice.Update);
+        for (var i = 1; i <= markdown.Length; i++)
+            reply.Update(markdown[..i], streaming: true);
+        reply.Finish();
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Empty(synth.Sentences);
+        Assert.Equal(0, output.Opens);
     }
 
     [Fact]

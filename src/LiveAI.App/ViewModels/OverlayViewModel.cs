@@ -326,8 +326,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
-            if (_readCodexReply && text.Length > 0) _host.Voice.Update(text, final: false);
         });
+        if (chat is ILocalChatBackend local)
+            local.LocalVoiceUpdated += (text, final) => Post(() =>
+            {
+                if (_readCodexReply) _host.Voice.Update(text, final);
+            });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
             ReplyHtml = html;
@@ -342,8 +346,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (_readCodexReply)
             {
                 _readCodexReply = false;
-                if (success) _host.Voice.Update(ReplyText, final: true);
-                else StopPlayback(announce: false);
+                if (!success) StopPlayback(announce: false);
             }
             OnResponseFinished(success, message);
         });

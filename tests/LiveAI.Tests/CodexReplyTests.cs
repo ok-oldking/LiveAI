@@ -5,6 +5,32 @@ namespace LiveAI.Tests;
 public sealed class CodexReplyTests
 {
     [Fact]
+    public void SkipsQuotedTablesButKeepsPipesInProse()
+    {
+        var speech = new List<string>();
+        var reply = new CodexReply((text, _) => speech.Add(text));
+        var display = reply.Update("""
+            Use a | b.
+
+            > | Key | Value |
+            > | --- | --- |
+            > | Hidden | 42 |
+
+            Finished.
+            """, streaming: false);
+        reply.Finish();
+        Assert.Contains("<table>", display.Html);
+        Assert.Contains("Hidden", display.Text);
+        Assert.NotEmpty(speech);
+        Assert.All(speech, text =>
+        {
+            Assert.Contains("Use a | b.", text);
+            Assert.DoesNotContain("Hidden", text);
+            Assert.EndsWith("Finished.", text);
+        });
+    }
+
+    [Fact]
     public void RendersBlocksAndUnfinishedFences()
     {
         var reply = CodexReply.Format(new ChatMessage("assistant", """

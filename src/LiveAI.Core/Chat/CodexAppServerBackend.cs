@@ -10,9 +10,10 @@ namespace LiveAI.Core.Chat;
 /// Messages go into the chat's queue, so Codex Desktop runs them when it has the chat open and
 /// shows them live. When no app picks a message up, LiveAI runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPicker
+public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 {
     public const string Id = "codex-app";
+    public string ProviderId => Id;
     private const string Source = "Codex";
     private const string Busy = "Finish the current Codex reply first.";
     private const string NoProject = "Choose a project before starting a chat.";
@@ -48,6 +49,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
     public string RestoreChat { get; set; } = "";
     /// <summary>A saved chat was opened or created; the thread ID to reopen next time.</summary>
     public event Action<string>? ChatOpened;
+    public event Action<string, bool>? LocalVoiceUpdated;
 
     public event Action<string>? StatusChanged;
     public event Action<bool>? ConnectionChanged;
@@ -346,6 +348,8 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
             sent: () => SendFinished?.Invoke(true, request.Text, ""),
             notSent: message => SendFinished?.Invoke(false, request.Text, message));
         if (!turn.Sent) return;
+        if (turn.Error == null) _reply?.Finish();
+        _reply = null;
         if (turn.Error == null && conversation.ThreadId == null)
         {
             try
@@ -391,7 +395,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
             return new TurnResult(false, "Stopped");
         }
         sent?.Invoke();
-        _publishing = publish;
+        _reply = publish ? new CodexReply(LocalVoiceUpdated) : null;
         if (publish) ResponseChanged?.Invoke("Waiting for Codex…", "");
         try
         {
@@ -515,6 +519,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
     {
         if (turnId.Length > 0) _ownTurn = (threadId, turnId);
         var replies = new Dictionary<string, string>();
+        var completed = new HashSet<string>();
         var order = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(ReplyTimeout);
@@ -533,12 +538,14 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
                         break;
                     case "item/agentMessage/delta":
                         var item = data.Str("itemId");
+                        if (completed.Contains(item)) break;
                         if (!replies.ContainsKey(item)) order.Add(item);
                         replies[item] = replies.GetValueOrDefault(item, "") + data.Str("delta");
-                        Publish(string.Join("\n\n", order.Select(id => replies[id])));
+                        Publish(string.Join("\n\n", order.Select(id => replies[id])), streaming: true);
                         break;
                     case "item/completed" when data.Prop("item").Str("type") == "agentMessage":
                         var done = data.Prop("item");
+                        if (!completed.Add(done.Str("id"))) break;
                         if (!replies.ContainsKey(done.Str("id"))) order.Add(done.Str("id"));
                         replies[done.Str("id")] = done.Str("text");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])));
@@ -558,7 +565,7 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
     }
 
     private (string ThreadId, string TurnId)? _ownTurn;
-    private bool _publishing;
+    private CodexReply? _reply;
 
     // Summaries omit commentary. Read persisted items once, then ask only for additions.
     private async Task<string> AppendRepliesAsync(string threadId, string turnId, string lastItem,
@@ -623,10 +630,10 @@ public sealed class CodexAppServerBackend : IChatBackend, IChatHistory, IModelPi
         }
     }
 
-    private void Publish(string markdown)
+    private void Publish(string markdown, bool streaming = false)
     {
-        if (!_publishing || markdown.Length == 0) return;
-        var reply = CodexReply.Format(new ChatMessage("assistant", markdown));
+        if (_reply == null || markdown.Length == 0) return;
+        var reply = _reply.Update(markdown, streaming);
         ResponseChanged?.Invoke("", reply.Text);
         ResponseHtmlChanged?.Invoke(reply.Html, []);
     }

@@ -152,7 +152,8 @@ public class CodexAppServerTests
                         1 => new { data = new[] { new { item = new { id = "a", type = "agentMessage", text = "Working." } } },
                             nextCursor = "next" },
                         2 => new { data = new[] { new { item = new { id = "tool", type = "commandExecution" } } } },
-                        _ => new { data = new[] { new { item = new { id = "b", type = "agentMessage", text = "**Done.**" } } } }
+                        _ => new { data = new[] { new { item = new { id = "b", type = "agentMessage",
+                            text = "| Item | Value |\n| --- | --- |\n| Count | 2 |\n\n**Done.**" } } } }
                     };
                 default: return null;
             }
@@ -162,12 +163,16 @@ public class CodexAppServerTests
         Assert.Equal("Previous answer.", session.History![1].Text);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var replies = new List<string>();
+        var speech = new List<(string Text, bool Final)>();
+        chat.LocalVoiceUpdated += (text, final) => speech.Add((text.ReplaceLineEndings("\n"), final));
         chat.ResponseChanged += (_, text) => { if (text.Length > 0) replies.Add(text); };
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Equal("Working.", replies[0]);
-        Assert.Equal("Working.\nDone.", replies[1].ReplaceLineEndings("\n").Replace("\n\n", "\n"));
+        Assert.Contains("Count", replies[1]);
+        Assert.EndsWith("Done.", replies[1]);
+        Assert.Equal([("Working.", false), ("Working.\nDone.", false), ("Working.\nDone.", true)], speech);
         Assert.DoesNotContain(server.Calls, c => c.Method == "thread/read" && c.Params.Bool("includeTurns"));
         var pages = server.Calls.Where(c => c.Method == "thread/turns/list").Select(c => c.Params).ToList();
         Assert.Equal(10, Assert.Single(pages, p => p.Str("itemsView") == "full").Num("limit"));
@@ -227,14 +232,22 @@ public class CodexAppServerTests
         await using var cleanup = chat;
         var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var speech = new List<(string Text, bool Final)>();
+        chat.LocalVoiceUpdated += (text, final) => speech.Add((text, final));
         chat.ResponseChanged += (_, text) => { if (text.Length > 0) first.TrySetResult(text); };
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
         Assert.Equal("First.", await first.Task.WaitAsync(Timeout));
         Assert.False(done.Task.IsCompleted);
         Assert.False(server.Called("thread/items/list"));
+        server.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = clientId, itemId = "a", delta = "txt is ready." });
+        var completed = new { threadId = "t1", turnId = clientId, item = new { type = "agentMessage", id = "a", text = "First.txt is ready." } };
+        server.Notify("item/completed", completed);
+        server.Notify("item/completed", completed);
+        server.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = clientId, itemId = "a", delta = " Late." });
         server.Notify("turn/completed", new { threadId = "t1", turn = new { id = clientId, status = "completed" } });
         Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal([("First.txt is ready.", false), ("First.txt is ready.", true)], speech);
     }
 
     [Theory]

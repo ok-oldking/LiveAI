@@ -78,9 +78,10 @@ Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing
 stop a reply Codex Desktop is writing. LiveAI declines any approval request in replies it writes,
 so review approvals in Codex Desktop.
 
-**Read aloud.** With audio.cpp selected, LiveAI reads finished sentences as they arrive.
+**Read aloud.** With audio.cpp selected, LiveAI skips tables and code blocks and reads the surrounding text.
+For streamed replies, LiveAI waits for a paragraph or message to finish so it can recognize
+tables and formatting. For Desktop replies, speech can begin when Desktop saves the first message.
 Streaming voice models can start playing before the first sentence finishes synthesizing.
-For a Desktop reply, speech can begin only when Desktop saves the first message.
 
 **Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
 links and code blocks. Subtitles and local speech use plain text.
