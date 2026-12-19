@@ -44,6 +44,48 @@ public class RangeUpdateTests : IDisposable
         return path;
     }
 
+    private sealed class MirrorServer(string updateType, byte[] package) : HttpMessageHandler
+    {
+        public int Downloads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            const string link = "https://mirrorchyan.com/api/resources/download/test";
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (request.RequestUri!.AbsolutePath == "/api/resources/LiveAI/latest")
+            {
+                var data = new { version_name = "v1.1.0", url = link, update_type = updateType, filesize = package.Length };
+                return Task.FromResult(new HttpResponseMessage
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new { code = 0, data }))
+                });
+            }
+
+            Assert.Equal(link, request.RequestUri.AbsoluteUri);
+            Downloads++;
+            Assert.Null(request.Headers.Range);
+            return Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(package) });
+        }
+    }
+
+    [Theory]
+    [InlineData("full")]
+    [InlineData("incremental")]
+    public async Task MirrorChyan_downloads_the_package_once_without_probes_or_ranges(string updateType)
+    {
+        var package = BuildPackage("mirror.zip", new() { ["LiveAI.exe"] = "new" });
+        var server = new MirrorServer(updateType, File.ReadAllBytes(package));
+        using var http = new HttpClient(server);
+        using var updater = new AppUpdateService(() => "test-cdk", http, workDirectory: Dir("work"));
+        var update = await updater.CheckAsync("1.0.0");
+        Assert.NotNull(update);
+        Assert.Equal(0, server.Downloads);
+        var payload = await updater.DownloadAsync(update, Dir("installed"));
+        Assert.Equal(1, server.Downloads);
+        Assert.False(update.SizeIsUpperBound);
+        Assert.Equal("new", File.ReadAllText(Path.Combine(payload, "LiveAI.exe")));
+    }
+
     private static void WriteEntry(ZipArchive zip, string name, string content)
     {
         using var entry = zip.CreateEntry(name, CompressionLevel.Optimal).Open();

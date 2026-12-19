@@ -32,7 +32,7 @@ public sealed class AppUpdate
     /// </summary>
     public UpdatePackage? Incremental { get; init; }
 
-    /// <summary>The whole app. Range-readable, so an update usually fetches a small part of it.</summary>
+    /// <summary>The whole app. GitHub packages support fetching just the changed files.</summary>
     public UpdatePackage? Full { get; init; }
 
     public bool CanApply => Incremental is not null || Full is not null;
@@ -56,13 +56,13 @@ public sealed record UpdateProgress(string Stage, double Percent, string? Detail
 /// <item><c>LiveAI-vX.Y.Z-full.zip</c>: the whole app, which an update reads what it needs out of;</item>
 /// <item><c>LiveAI-vX.Y.Z-files.json</c>: every file of the release with its hash.</item>
 /// </list>
-/// There is no separate update package. A zip indexes its contents at the end and compresses each file
+/// On GitHub there is no separate update package. A zip indexes its contents at the end and compresses each file
 /// on its own, so <see cref="RangeUpdate"/> reads the index with a range request, compares the file list
 /// in the package with the installed files by hash, and fetches only the ones that differ. Whatever
 /// version is installed, the newest release alone is enough, and an update costs what actually changed:
 /// a few hundred KB to a couple of MB rather than the whole 140 MB package. The package is downloaded
-/// in full only when the server will not range it, when too much changed for it to be worth it, or when
-/// a mirror serves its own incremental package instead.
+/// in full if range reads fail or too much changed. MirrorChyan serves either its own incremental
+/// package or the full zip, both fetched in a single request.
 /// <para>
 /// Applying works while LiveAI is running, because Windows lets a loaded exe or DLL be renamed: each
 /// file is moved aside to <c>*.old</c> and the new one copied in, and any failure undoes every change.
@@ -196,13 +196,11 @@ public sealed class AppUpdateService : IDisposable
         if (string.IsNullOrWhiteSpace(mirror.Url)) return (false, null);
 
         var tag = string.IsNullOrWhiteSpace(mirror.VersionName) ? "v" + latest : mirror.VersionName;
-        // The mirror serves its own delta package when it has built one for the installed version, and
-        // the release's full zip until then, which is read a piece at a time like GitHub's. The mirror's
-        // download links carry no file name, so what the package is cannot be told from the URL: the
-        // delta is the one it says is incremental, and the other is tried as a zip.
+        // Each GET to a MirrorChyan download link uses CDK quota, including probes and ranges.
+        // Use update_type to identify the package and fetch it in one request.
         var name = mirror.IsIncremental ? $"LiveAI-{tag}-update.7z" : $"LiveAI-{tag}-full.zip";
         var package = new UpdatePackage(name, mirror.Url!, mirror.FileSize, mirror.Sha256,
-            CanRangeRead: !mirror.IsIncremental);
+            CanRangeRead: false);
 
         return (true, new AppUpdate
         {

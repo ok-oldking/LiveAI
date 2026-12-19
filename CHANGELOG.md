@@ -3,6 +3,12 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.1.5
+
+- LiveAI now downloads each MirrorChyan update package in one request to save CDK quota.
+  Older versions may still make multiple requests while upgrading to v0.1.5.
+  GitHub updates continue to download just the changed files when possible.
+
 ## v0.1.4
 
 - LiveAI finds the Codex app server bundled with Codex Desktop on Windows. Desktop can
