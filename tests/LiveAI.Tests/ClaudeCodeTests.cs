@@ -148,7 +148,7 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.Equal("LiveAI", project.Name);
         Assert.Equal("Claude Code", project.Source);
         await using var codex = new CodexAppServerBackend();
-        Assert.Equal(codex.LiveAIProject().Id, project.Id);
+        Assert.NotEqual(codex.LiveAIProject().Id, project.Id);
         var other = new ChatProject(Path.Combine(_root.FullName, "LiveAI"), "LiveAI", "Claude Code");
         Assert.Equal([project, other], backend.WithLiveAI([project with { Id = project.Id + Path.DirectorySeparatorChar }, other]));
 
@@ -234,7 +234,7 @@ public sealed class ClaudeCodeTests : IDisposable
     [Fact]
     public async Task PromptNamesStayWithinTheManagedDirectory()
     {
-        await using var backend = new CodexAppServerBackend();
+        await using var backend = new ClaudeCodeBackend();
         var root = Path.GetDirectoryName(backend.LiveAIProject().Id);
         var first = backend.LiveAIProject(new("a", "../Hints", "One"));
         var second = backend.LiveAIProject(new("b", "..:Hints", "Two"));
@@ -284,6 +284,13 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.Equal(two.Cwd, draft.Project!.Id);
         Assert.Empty(draft.History!);
         Assert.NotEqual(second.Id, draft.Id);
+        backend.SwitchProject(draft.Id, null);
+        var cleared = await opened.Reader.ReadAsync(token);
+        Assert.NotEqual(draft.Id, cleared.Id);
+        Assert.Null(cleared.Project);
+        Assert.Empty(cleared.History!);
+        backend.RequestReconnect();
+        Assert.Null((await opened.Reader.ReadAsync(token)).Project);
     }
 
     public void Dispose() => _root.Delete(recursive: true);

@@ -43,7 +43,8 @@ public interface ILocalChatBackend : IChatBackend, IChatHistory
 public interface IChatHistory
 {
     void RequestProjects(string sessionId);
-    void SwitchProject(string sessionId, ChatProject project);
+    /// <summary>A null project detaches the active chat and opens an empty draft without sending anything.</summary>
+    void SwitchProject(string sessionId, ChatProject? project);
     void OpenProjectChat(string sessionId, ChatProject project);
     event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
     event Action<string, string>? ConversationTitleChanged;

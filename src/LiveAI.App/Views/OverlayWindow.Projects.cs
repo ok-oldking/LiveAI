@@ -18,6 +18,8 @@ public partial class OverlayWindow
     private readonly ListBox _projects = new() { MaxHeight = 306, Background = Brushes.Transparent };
     private readonly TextBlock _projectStatus = new() { FontSize = 12, Margin = new Thickness(8, 4), Opacity = .75, TextWrapping = TextWrapping.Wrap };
     private IReadOnlyList<ChatProject> _choices = [];
+    private IReadOnlyList<ChatProject> _visibleProjects = [];
+    private ChatProject? _renderedSelection;
     private string _loadStatus = "";
 
     private void WirePickers()
@@ -60,6 +62,7 @@ public partial class OverlayWindow
                 _choices.Count == 0 ? "Loading projects…" : "";
             _search.PlaceholderText = T("Search projects");
             _search.Text = "";
+            _projects.SelectedIndex = -1;
             FilterProjects();
             _vm.RefreshProjects();
         };
@@ -105,30 +108,38 @@ public partial class OverlayWindow
     private void FilterProjects()
     {
         var query = _search.Text?.Trim() ?? "";
-        _projects.Items.Clear();
-        foreach (var project in _choices.Prepend(new ChatProject("", T("None"), "")).Where(p => p.Matches(query)))
+        var visible = _choices.Prepend(new ChatProject("", T("None"), "")).Where(p => p.Matches(query)).ToList();
+        // Reopening the picker and clearing search can both trigger this for the same rows.
+        if (_renderedSelection != _vm.SelectedProject || !_visibleProjects.SequenceEqual(visible))
         {
-            var current = _vm.SelectedProject;
-            var active = current == null ? project.Id == "" : current == project;
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("14,*,Auto,14"), ColumnSpacing = 8 };
-            var icon = new PathIcon { Data = ProjectIcon.Data, Width = 13, Height = 13, IsVisible = project.Id != "" };
-            var check = new TextBlock { Text = active ? "✓" : "", Foreground = ProjectIcon.Foreground };
-            var name = new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, MaxLines = 1 };
-            var source = new TextBlock { Text = project.Source, FontSize = 11, Opacity = .72, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
-            Grid.SetColumn(name, 1);
-            Grid.SetColumn(source, 2);
-            Grid.SetColumn(check, 3);
-            row.Children.Add(icon);
-            row.Children.Add(check);
-            row.Children.Add(name);
-            row.Children.Add(source);
-            var item = new ListBoxItem { Content = row, Tag = project, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
-            item.Classes.Set("current", active);
-            item.Tapped += (_, _) => { _projects.SelectedItem = item; ChooseProject(); };
-            ToolTip.SetTip(item, _vm.IsLocalChat && project.Id.Length > 0 ? project.Id : project.Name);
-            _projects.Items.Add(item);
+            _renderedSelection = _vm.SelectedProject;
+            _visibleProjects = visible;
+            _projects.ItemsSource = visible.Select(CreateProjectItem).ToList();
         }
-        _projectStatus.IsVisible = _loadStatus.Length > 0 || _projects.ItemCount == 0;
+        _projectStatus.IsVisible = _loadStatus.Length > 0 || visible.Count == 0;
         _projectStatus.Text = _loadStatus.Length > 0 ? T(_loadStatus) : T("No matching projects");
+    }
+
+    private ListBoxItem CreateProjectItem(ChatProject project)
+    {
+        var current = _vm.SelectedProject;
+        var active = current == null ? project.Id == "" : current == project;
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("14,*,Auto,14"), ColumnSpacing = 8 };
+        var icon = new PathIcon { Data = ProjectIcon.Data, Width = 13, Height = 13, IsVisible = project.Id != "" };
+        var check = new TextBlock { Text = active ? "✓" : "", Foreground = ProjectIcon.Foreground };
+        var name = new TextBlock { Text = project.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13, MaxLines = 1 };
+        var source = new TextBlock { Text = project.Source, FontSize = 11, Opacity = .72, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+        Grid.SetColumn(name, 1);
+        Grid.SetColumn(source, 2);
+        Grid.SetColumn(check, 3);
+        row.Children.Add(icon);
+        row.Children.Add(check);
+        row.Children.Add(name);
+        row.Children.Add(source);
+        var item = new ListBoxItem { Content = row, Tag = project, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        item.Classes.Set("current", active);
+        item.Tapped += (_, _) => { _projects.SelectedItem = item; ChooseProject(); };
+        ToolTip.SetTip(item, _vm.IsLocalChat && Path.IsPathFullyQualified(project.Id) ? project.Id : project.Name);
+        return item;
     }
 }

@@ -36,14 +36,19 @@ public sealed partial class ChatBrowser
         await BeginChatAsync(page, ProviderFor(page), project);
     });
 
-    public void SwitchProject(string sessionId, ChatProject project) => Enqueue(async () =>
+    public void SwitchProject(string sessionId, ChatProject? project) => Enqueue(async () =>
     {
         if (FindPage(sessionId) is { } page) await SwitchProjectAsync(page, ProviderFor(page), project);
         else OpeningFailed?.Invoke("The chat tab was closed");
     });
 
-    internal async Task SwitchProjectAsync(IPage page, IChatProvider provider, ChatProject project)
+    internal async Task SwitchProjectAsync(IPage page, IChatProvider provider, ChatProject? project)
     {
+        if (project == null)
+        {
+            await BeginChatAsync(page, provider, sendPrompt: false);
+            return;
+        }
         if (provider.Id != "chatgpt" || !ChatProviders.IsProjectUrl(project.Id))
         {
             OpeningFailed?.Invoke("This chat site cannot open projects");

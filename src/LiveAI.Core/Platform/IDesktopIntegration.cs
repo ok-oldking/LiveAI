@@ -32,6 +32,9 @@ public interface IDesktopIntegration
     /// <summary>Installed Chromium browsers (Chrome first, then Edge).</summary>
     IReadOnlyList<InstalledBrowser> FindBrowsers();
 
+    /// <summary>The app-server executable bundled with Codex Desktop, when installed.</summary>
+    string? FindBundledCodex();
+
     bool StartWithSystem { get; set; }
 
     /// <summary>

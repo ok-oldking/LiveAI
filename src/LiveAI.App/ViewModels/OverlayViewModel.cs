@@ -82,6 +82,9 @@ public sealed partial class OverlayViewModel : ObservableObject
                 ResetDictation();
             }
             IsConnected = false;
+            _loadedProjects = [];
+            _loadedProjectsProvider = null;
+            _projectsRequest = null;
             PendingProject = null;
             _chosenProject = null;
             SelectedProject = null;
@@ -315,10 +318,14 @@ public sealed partial class OverlayViewModel : ObservableObject
             });
             history.ProjectsLoaded += (id, projects, error) => Post(() =>
             {
+                if (_projectsRequest == id) _projectsRequest = null;
                 if (id != Session?.Id) return;
-                _loadedProjects = projects;
-                _loadedProjectsProvider = Session.ProviderId;
-                ProjectsLoaded?.Invoke(projects, error);
+                if (error.Length == 0)
+                {
+                    _loadedProjects = projects;
+                    _loadedProjectsProvider = Session.ProviderId;
+                }
+                ProjectsLoaded?.Invoke(CachedProjects, error);
             });
             history.ConversationTitleChanged += (id, title) => Post(() =>
             {
@@ -447,6 +454,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             _chosenProject = PendingProject == session.Project ? session.Project : null;
         SelectedProject = session.Project;
         PendingProject = null;
+        if (IsLocalChat && _loadedProjectsProvider != session.ProviderId) RefreshProjects();
         ModelLabel = IsLocalChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
         if (session.History is { Count: > 0 } messages)
         {
@@ -473,25 +481,35 @@ public sealed partial class OverlayViewModel : ObservableObject
     public event Action<IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
     private IReadOnlyList<ChatProject> _loadedProjects = [];
     private string? _loadedProjectsProvider;
+    private string? _projectsRequest;
     private ChatProject? _chosenProject;
 
-    /// <summary>Projects to show while a fresh list loads: only those last loaded for this chat site.</summary>
-    public IReadOnlyList<ChatProject> CachedProjects =>
-        Session is { } session && session.ProviderId == _loadedProjectsProvider ? _loadedProjects : [];
+    /// <summary>The selected prompt and active workspace are available even before the first history lookup.</summary>
+    public IReadOnlyList<ChatProject> CachedProjects
+    {
+        get
+        {
+            if (Session is not { } session) return [];
+            IReadOnlyList<ChatProject> saved = session.ProviderId == _loadedProjectsProvider ? _loadedProjects : [];
+            if (_host.Chat is not ILocalChatBackend local) return saved;
+            return local.WithLiveAI(session.Project == null ? saved : saved.Append(session.Project));
+        }
+    }
 
     public void RefreshProjects()
     {
-        if (Session is { } session) (_host.Chat as IChatHistory)?.RequestProjects(session.Id);
+        if (Session is not { } session || _host.Chat is not IChatHistory history || _projectsRequest == session.Id) return;
+        _projectsRequest = session.Id;
+        history.RequestProjects(session.Id);
     }
 
     public void SwitchProject(ChatProject? project)
     {
         if (!CanNavigate) return;
-        if (project == SelectedProject) { _chosenProject = project; return; }
-        if (project == null) { _chosenProject = SelectedProject = null; return; }
+        if (project != null && project == SelectedProject) { _chosenProject = project; return; }
         if (Session is not { } session || _host.Chat is not IChatHistory history) return;
-        // Immediately acknowledge the selection. Only the verified session can receive input.
-        PendingProject = project;
+        // Keep sending disabled for None too, until the old conversation has been detached.
+        PendingProject = project ?? new ChatProject("", T("None"), "");
         SetStatus(T("Loading conversation…"));
         history.SwitchProject(session.Id, project);
     }
@@ -555,7 +573,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void RefreshPrompts()
     {
         var prompts = Settings.Prompts[Instance.Language];
-        var choices = prompts.Items.Select(p => new Choice(p.Id, p.Name)).ToList();
+        var choices = prompts.Choices.Select(p => new Choice(p.Id, p.Name)).ToList();
         // A ComboBox can reselect the old item while its list is being replaced.
         _refreshingPrompts = true;
         try
@@ -572,7 +590,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_refreshingPrompts || value is null || value.Value == prompts.SelectedId) return;
         _host.Store.Update(_ => prompts.SelectedId = value.Value);
         _host.RefreshChatSettings();
-        if (IsLocalChat) _loadedProjects = [];
+        if (IsLocalChat) RefreshProjects();
     }
 
     [RelayCommand]

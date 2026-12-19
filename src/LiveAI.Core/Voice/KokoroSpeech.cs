@@ -6,7 +6,7 @@ namespace LiveAI.Core.Voice;
 /// <summary>Local Mandarin and English speech with the multilingual Kokoro v1.1 model.</summary>
 public sealed class KokoroSpeech : ISpeechSynthesizer, IDisposable
 {
-    public const int SpeakerCount = 103;
+    public static int SpeakerCount => KokoroSpeaker.All.Count;
     public static SpeechModel Model { get; } = new("kokoro-int8-multi-lang-v1_1", "Kokoro INT8",
         "Chinese + English", SpeechModelKind.Kokoro, "csukuangfj/kokoro-int8-multi-lang-v1_1",
         "rymcu/sherpa-onnx-kokoro-int8-multi-lang-v1_1",

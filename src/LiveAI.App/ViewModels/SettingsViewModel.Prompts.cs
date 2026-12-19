@@ -31,7 +31,7 @@ public sealed partial class SettingsViewModel
     {
         var loading = _loading;
         _loading = true;
-        PromptChoices = Prompts.Items.Select(p => new PromptEditor(p, SavePrompt)).ToList();
+        PromptChoices = Prompts.Choices.Select(p => new PromptEditor(p, SavePrompt)).ToList();
         SelectedPrompt = PromptChoices.First(p => p.Id == Prompts.SelectedId);
         _loading = loading;
     }

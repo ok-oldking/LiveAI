@@ -36,26 +36,31 @@ internal sealed class CodexAppServer : ICodexAppServer
         _reader = Task.Run(ReadAsync);
     }
 
-    /// <summary>The Codex CLI on PATH: the native executable or the npm shim.</summary>
-    public static string? FindCli()
+    /// <summary>Prefer the app server shipped with Desktop, then a native executable or npm shim on PATH.</summary>
+    internal static string? FindCli(string? bundled, string path)
     {
-        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (bundled != null && Path.IsPathFullyQualified(bundled) && File.Exists(bundled)) return bundled;
         foreach (var folder in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = folder.Trim('"');
+            if (!Path.IsPathFullyQualified(directory)) continue;
             foreach (var name in new[] { "codex.exe", "codex.cmd" })
             {
                 try
                 {
-                    var file = Path.Combine(folder.Trim('"'), name);
+                    var file = Path.Combine(directory, name);
                     if (File.Exists(file)) return file;
                 }
                 catch (ArgumentException) { }
             }
+        }
         return null;
     }
 
-    public static async Task<CodexAppServer> StartAsync(CancellationToken token)
+    public static async Task<CodexAppServer> StartAsync(CancellationToken token, string? bundled = null)
     {
-        var cli = FindCli() ?? throw new CodexAppServerException("Install the Codex CLI and make sure codex is on PATH.");
+        var cli = FindCli(bundled, Environment.GetEnvironmentVariable("PATH") ?? "")
+            ?? throw new CodexAppServerException("Install Codex Desktop or make the Codex CLI available on PATH.");
         var utf8 = new UTF8Encoding(false);
         var process = Process.Start(new ProcessStartInfo(cli)
         {

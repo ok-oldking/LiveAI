@@ -5,8 +5,8 @@ namespace LiveAI.Tests;
 
 /// <summary>
 /// Sends one message to a real local Codex chat through <c>codex app-server</c>.
-/// Set LIVEAI_CODEX_APP_THREAD to the ID of a throwaway chat, or LIVEAI_CODEX_APP_PROJECT
-/// to a project folder to start a new chat there.
+/// Set LIVEAI_CODEX_APP_THREAD to the ID of a throwaway chat, or LIVEAI_CODEX_LOCAL_PROJECT=1
+/// to start a chat in a local LiveAI test project.
 /// </summary>
 public class CodexAppServerCheck(ITestOutputHelper output)
 {
@@ -23,10 +23,12 @@ public class CodexAppServerCheck(ITestOutputHelper output)
     [SkippableFact]
     public async Task StartsARealCodexChat()
     {
-        var folder = Environment.GetEnvironmentVariable("LIVEAI_CODEX_APP_PROJECT");
-        Skip.If(string.IsNullOrWhiteSpace(folder));
-        await CheckAsync((chat, sessionId) =>
-            chat.OpenProjectChat(sessionId, new ChatProject(folder, Path.GetFileName(folder.TrimEnd('\\')), "Codex")));
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_CODEX_LOCAL_PROJECT") != "1");
+        await CheckAsync((chat, _) =>
+        {
+            chat.OpeningPrompt = new("test", "Test", "Reply concisely.");
+            chat.OpenChat(chat.ProviderId);
+        });
     }
 
     private async Task CheckAsync(Action<CodexAppServerBackend, string> open)
@@ -35,12 +37,16 @@ public class CodexAppServerCheck(ITestOutputHelper output)
         var sessions = new List<ChatSession>();
         var opened = new SemaphoreSlim(0);
         chat.SessionChanged += session => { if (session != null) { lock (sessions) sessions.Add(session); opened.Release(); } };
-        chat.OpeningFailed += message => output.WriteLine($"Failed: {message}");
+        string? failure = null;
+        chat.OpeningFailed += message => { failure = message; opened.Release(); };
         chat.Start();
         Assert.True(await opened.WaitAsync(Timeout));
+        Assert.Null(failure);
         open(chat, sessions[^1].Id);
         Assert.True(await opened.WaitAsync(Timeout));
+        Assert.Null(failure);
         var session = sessions[^1];
+        if (chat.OpeningPrompt != null) Assert.Equal(chat.LiveAIProject(), session.Project);
         output.WriteLine($"Opened {session.Title} with {session.History?.Count} messages");
 
         var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);

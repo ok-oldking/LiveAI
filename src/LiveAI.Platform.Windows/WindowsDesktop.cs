@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Principal;
 using LiveAI.Core.Platform;
 using Microsoft.Win32;
+using Windows.Management.Deployment;
 
 namespace LiveAI.Platform.Windows;
 
@@ -103,6 +104,26 @@ public sealed class WindowsDesktop : IDesktopIntegration
         Add("Google Chrome", "chrome", @"Google\Chrome\Application\chrome.exe", @"Google\Chrome\User Data");
         Add("Microsoft Edge", "msedge", @"Microsoft\Edge\Application\msedge.exe", @"Microsoft\Edge\User Data");
         return browsers;
+    }
+
+    public string? FindBundledCodex()
+    {
+        // Ask Windows for the current user's registration, including installs on other drives.
+        const string family = "OpenAI.Codex_2p2nqsd0c76g0";
+        try
+        {
+            foreach (var package in new PackageManager().FindPackagesForUser("", family))
+            {
+                if (package.IsResourcePackage || package.IsFramework) continue;
+                var file = Path.Combine(package.InstalledPath, "app", "resources", "codex.exe");
+                if (File.Exists(file)) return file;
+            }
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException or System.Runtime.InteropServices.COMException)
+        {
+            LiveAI.Core.Diagnostics.Log.Warning($"Could not locate Codex Desktop ({error.GetType().Name}). Trying PATH.");
+        }
+        return null;
     }
 
     public bool StartWithSystem

@@ -67,7 +67,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>
     private CodexAppServerBackend CreateCodex()
     {
-        var codex = new CodexAppServerBackend { RestoreChat = Settings.CodexChat };
+        var codex = new CodexAppServerBackend(Platform.Desktop.FindBundledCodex) { RestoreChat = Settings.CodexChat };
         codex.ChatOpened += threadId => { if (Settings.CodexChat != threadId) Store.Update(s => s.CodexChat = threadId); };
         return codex;
     }

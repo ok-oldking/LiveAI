@@ -93,6 +93,11 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         ConnectionChanged?.Invoke(false);
         StatusChanged?.Invoke("Connecting to Claude Code…");
         if (_find() == null) throw new ClaudeError(ClaudeCli.Missing);
+        if (_sessionId != null && _conversation == null)
+        {
+            Open(null, _project);
+            return Task.CompletedTask;
+        }
         var sessions = List();
         var recent = sessions.FirstOrDefault(s => s.Id == (_conversation ?? RestoreChat)) ?? sessions.FirstOrDefault();
         Open(recent, recent?.Project);
@@ -161,9 +166,14 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
     private static bool SameFolder(ChatProject a, ChatProject b) =>
         string.Equals(a.Id, b.Id, StringComparison.OrdinalIgnoreCase);
 
-    public void SwitchProject(string sessionId, ChatProject project) => Enqueue(() =>
+    public void SwitchProject(string sessionId, ChatProject? project) => Enqueue(() =>
     {
         if (sessionId != _sessionId) return Task.CompletedTask;
+        if (project == null)
+        {
+            Open(null, null);
+            return Task.CompletedTask;
+        }
         LocalProjects.EnsureWorkspace(project);
         Open(List().FirstOrDefault(s => SameFolder(s.Project, project)), project);
         return Task.CompletedTask;

@@ -5,7 +5,7 @@ using LiveAI.Core.Configuration;
 
 namespace LiveAI.Core.Chat;
 
-/// <summary>The two CLI providers share a workspace folder, each with its own sessions.</summary>
+/// <summary>Workspaces managed by the CLI providers.</summary>
 public static class LocalProjects
 {
     private static string Root => Path.GetFullPath(Path.Combine(AppPaths.ConfigDirectory, "projects"));
@@ -16,7 +16,8 @@ public static class LocalProjects
 
     public static ChatProject LiveAIProject(this ILocalChatBackend backend, ChatPrompt? prompt)
     {
-        var name = HasInstructions(prompt) ? "liveai-" + FolderName(prompt.Name) : "LiveAI";
+        var name = backend.ProviderId == CodexAppServerBackend.Id ? "LiveAI - " + FolderName(prompt?.Name ?? "None")
+            : HasInstructions(prompt) ? "liveai-" + FolderName(prompt.Name) : "LiveAI";
         return new(Path.Combine(Root, name), name, backend.DisplayName(backend.ProviderId));
     }
 
@@ -48,7 +49,8 @@ public static class LocalProjects
         var folder = Path.TrimEndingDirectorySeparator(project.Id);
         var name = Path.GetFileName(folder);
         return string.Equals(Path.GetDirectoryName(folder), Root, StringComparison.OrdinalIgnoreCase)
-            && (name.Equals("LiveAI", StringComparison.OrdinalIgnoreCase) || name.StartsWith("liveai-", StringComparison.OrdinalIgnoreCase));
+            && (name.Equals("LiveAI", StringComparison.OrdinalIgnoreCase) || name.StartsWith("liveai-", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("LiveAI - ", StringComparison.OrdinalIgnoreCase));
     }
 
     internal static ChatProject ForNewChat(this ILocalChatBackend backend, ChatProject? project, ChatPrompt? prompt)
@@ -59,7 +61,7 @@ public static class LocalProjects
         return project;
     }
 
-    internal static IReadOnlyList<ChatProject> WithLiveAI(this ILocalChatBackend backend, IEnumerable<ChatProject> saved) =>
+    public static IReadOnlyList<ChatProject> WithLiveAI(this ILocalChatBackend backend, IEnumerable<ChatProject> saved) =>
         saved.Prepend(backend.LiveAIProject())
             .DistinctBy(p => Path.TrimEndingDirectorySeparator(p.Id), StringComparer.OrdinalIgnoreCase).ToList();
 

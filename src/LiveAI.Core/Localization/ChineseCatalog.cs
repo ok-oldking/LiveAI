@@ -8,7 +8,7 @@ public static class ChineseCatalog
         // Local providers
         ["Connecting to Claude Code…"] = "正在连接 Claude Code…",
         ["Reopen the last local chat at launch."] = "启动时重新打开上次的本地对话。",
-        ["Choose a prompt and select New chat to create or reuse its local project. Hold your shortcut in any game to ask a question."] = "选择提示词并点击“新对话”，即可创建或复用对应的本地项目。在任意游戏中按住快捷键即可提问。",
+        ["Choose a prompt and select New chat. Hold your shortcut in any game to ask a question."] = "选择提示词并点击“新对话”。在任意游戏中按住快捷键即可提问。",
         ["Choose a local Code project and chat in the overlay. LiveAI runs Claude Code in the background with tools disabled and recognizes speech on this PC."] =
             "在悬浮窗中选择本地 Code 项目和对话。LiveAI 在后台运行 Claude Code，禁用工具并在本机识别语音。",
         ["Install Claude Code or Claude Desktop and sign in to Claude Code."] = "请安装 Claude Code 或 Claude 桌面版，并登录 Claude Code。",
@@ -25,16 +25,21 @@ public static class ChineseCatalog
         ["Show chat window"] = "显示对话窗口",
         ["Start a new chat"] = "开始新对话",
         ["Connecting to Codex…"] = "正在连接 Codex…",
+        ["Codex could not open the local project."] = "Codex 无法打开本地项目。",
+        ["New Codex chats use the selected prompt as instructions. Choose None to skip instructions."] =
+            "新建的 Codex 对话会使用所选提示词作为指令。选择“无”可跳过指令。",
         ["Waiting for Codex…"] = "正在等待 Codex…",
         ["Waiting for Codex Desktop…"] = "正在等待 Codex 桌面版…",
         ["Finish the current Codex reply first."] = "请等待 Codex 完成当前回复。",
         ["Could not reach the Codex app server."] = "无法连接 Codex app server。",
         ["The Codex reply timed out."] = "等待 Codex 回复超时。",
-        ["Install the Codex CLI and make sure codex is on PATH."] = "请安装 Codex CLI，并确保 codex 在 PATH 中。",
+        ["Install Codex Desktop or make the Codex CLI available on PATH."] = "请安装 Codex 桌面版，或将 Codex CLI 添加到 PATH。",
+        ["LiveAI finds Codex Desktop automatically, even when it is closed. You can also use the Codex CLI on PATH."] =
+            "LiveAI 会自动查找 Codex 桌面版，无需提前打开。也可以使用 PATH 中的 Codex CLI。",
         ["The chat changed. Check the conversation before retrying."] = "对话已切换，请确认当前对话后再试。",
         ["Codex could not finish the reply."] = "Codex 未能完成回复。",
-        ["LiveAI reads your local Codex chats with the Codex CLI. Codex Desktop answers chats it has open; LiveAI answers the others."] =
-            "LiveAI 通过 Codex CLI 读取本机的 Codex 对话。Codex 桌面版中打开的对话由桌面版回复，其他对话由 LiveAI 回复。",
+        ["Codex uses local memory and a local project named after each prompt. Sign in to Codex to get started."] =
+            "Codex 使用本地记忆，并为每个提示词创建同名的本地项目。请先登录 Codex。",
 
         // Overlay
         ["Talk without screenshot"] = "仅说话",
@@ -208,7 +213,11 @@ public static class ChineseCatalog
         ["Add more voices in Windows Settings → Time & language → Speech."] = "可在 Windows 设置 → 时间和语言 → 语音中添加更多声音。",
         ["Chinese and English on CPU · {0} download"] = "支持中英混读 · 使用 CPU · 需下载 {0}",
         ["Download Kokoro once to read replies offline."] = "下载一次 Kokoro 即可离线朗读。",
-        ["Speaker ID"] = "说话人编号",
+        ["Voice"] = "音色",
+        ["Female"] = "女声",
+        ["Male"] = "男声",
+        ["American English"] = "美式英语",
+        ["British English"] = "英式英语",
         ["A local voice with audio.cpp"] = "使用 audio.cpp 本地语音",
         ["Starts speaking while the reply is still being written, and can clone a voice from a short recording."] = "回复还在生成时就开始朗读，并可用一小段录音克隆声音。",
         ["audio.cpp folder"] = "audio.cpp 文件夹",

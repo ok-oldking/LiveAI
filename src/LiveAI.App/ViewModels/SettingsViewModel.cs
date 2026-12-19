@@ -126,8 +126,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<Choice> WindowsVoices { get; }
     [ObservableProperty] private Choice? _windowsVoice;
     public string KokoroDescription => T("Chinese and English on CPU · {0} download", KokoroSpeech.Model.SizeLabel);
-    public int LastSpeaker => KokoroSpeech.SpeakerCount - 1;
-    [ObservableProperty] private decimal _kokoroSpeaker;
+    [ObservableProperty] private IReadOnlyList<string> _kokoroSpeakers = [];
+    [ObservableProperty] private int _kokoroSpeakerIndex;
     [ObservableProperty] private bool _kokoroInstalled;
     [ObservableProperty] private bool _isDownloadingKokoro;
     [ObservableProperty] private double _kokoroDownloadPercent;
@@ -177,7 +177,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Microphones.Add(new Choice(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
         Microphone = Microphones.FirstOrDefault(m => m.Value == S.SttInputDevice) ?? Microphones[0];
         WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
-        KokoroSpeaker = S.KokoroSpeaker;
+        LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         AudioCppFolder = S.AudiocppInstallation;
@@ -377,7 +377,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading || value is null) return;
         Save(s => s.Language = value.Value);
         Instance.SetLanguage(value.Value);
-        LoadSpeechSource();
+        // Replacing translated items can temporarily reselect the previous ComboBox entry.
+        _loading = true;
+        try
+        {
+            LoadSpeechSource();
+            LoadKokoroSpeakers();
+        }
+        finally { _loading = false; }
         OnPropertyChanged(nameof(KokoroDescription));
         LoadPrompts();
     }
@@ -432,7 +439,23 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     partial void OnWindowsVoiceChanged(Choice? value) { if (value is not null) Save(s => s.WindowsVoiceId = value.Value); }
-    partial void OnKokoroSpeakerChanged(decimal value) => Save(s => s.KokoroSpeaker = (int)value);
+    private void LoadKokoroSpeakers()
+    {
+        KokoroSpeakers = KokoroSpeaker.All.Select(speaker =>
+        {
+            var name = Instance.Language == "zh" ? speaker.ChineseName ?? speaker.Name : speaker.Name;
+            var sex = speaker.IsFemale ? T("Female") : T("Male");
+            return $"{name} · {sex} · {T(speaker.Language)}";
+        }).ToArray();
+        KokoroSpeakerIndex = S.KokoroSpeaker;
+    }
+
+    partial void OnKokoroSpeakerIndexChanged(int value)
+    {
+        // Replacing the translated labels briefly clears the ComboBox selection.
+        if (value >= 0 && value != S.KokoroSpeaker) Save(s => s.KokoroSpeaker = value);
+    }
+
     private void OnKokoroDownloadChanged() => Dispatcher.UIThread.Post(() =>
     {
         if (UseSherpaVoice) RefreshVoiceStatus();

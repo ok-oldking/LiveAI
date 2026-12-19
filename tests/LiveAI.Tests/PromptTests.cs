@@ -9,7 +9,8 @@ public class PromptTests
     [Theory]
     [InlineData("en", "dictate", "Charts, images", "listening alone")]
     [InlineData("zh", "语音输入", "图表、图片", "只听语音")]
-    public void ExistingProfilesGetVoiceGuidanceOnlyInTheDefault(string language, string dictation, string visuals, string listening)
+    public void ExistingProfilesGetGeneralVoiceGuidanceOnlyInTheDefault(string language, string dictation,
+        string visuals, string listening)
     {
         var settings = new AppSettings();
         var prompts = settings.Prompts[language];
@@ -22,26 +23,54 @@ public class PromptTests
         Assert.Contains(dictation, prompts.Items[0].Text);
         Assert.Contains(visuals, prompts.Items[0].Text);
         Assert.Contains(listening, prompts.Items[0].Text);
+        Assert.DoesNotMatch(@"(?i)\b(?:games?|gaming)\b|游戏", prompts.Items[0].Text);
         Assert.Equal(custom, prompts.Selected);
     }
 
     [Fact]
-    public void EachLanguageHasOneProtectedDefaultAndEditablePresets()
+    public void EachLanguageStartsWithOnlyTheProtectedDefaultAndAllowsCustomPrompts()
     {
         var settings = new AppSettings();
         Assert.NotEqual(settings.Prompts["en"].Selected.Text, settings.Prompts["zh"].Selected.Text);
         foreach (var prompts in settings.Prompts.Values)
         {
-            var original = Assert.Single(prompts.Items, p => p.IsDefault);
-            Assert.True(prompts.Items.Count >= 3);
+            var original = Assert.Single(prompts.Items);
+            Assert.True(original.IsDefault);
             prompts.EditSelected("Changed", "Changed");
             prompts.DeleteSelected();
             Assert.Equal(original, prompts.Selected);
-            prompts.SelectedId = prompts.Items[2].Id;
+            prompts.Add("My prompt", original.Text);
             prompts.EditSelected("Guide", "Start here");
             Assert.Equal("Guide", prompts.Selected.Name);
             Assert.Equal("Start here", prompts.Selected.Text);
         }
+    }
+
+    [Fact]
+    public void MigrationRemovesOnlyUneditedSamplesAndFallsBackToDefault()
+    {
+        var settings = new AppSettings();
+        var en = settings.Prompts["en"];
+        var zh = settings.Prompts["zh"];
+        var hints = new ChatPrompt("hints", "Spoiler-free hints", "Be my game guide. Give one hint at a time based on my screenshots and questions. Avoid plot spoilers and puzzle solutions unless I ask for them. For now, just say “Ready”.");
+        var translate = new ChatPrompt("translate", "屏幕翻译", "请把游戏截图中的对话、菜单和任务目标翻译成简体中文。优先翻译我问到的部分，看不清的地方请说明。现在只需回复“准备好了”。");
+        en.Items.AddRange([hints, hints with { Id = "copy" }]);
+        zh.Items.Add(translate);
+        en.SelectedId = hints.Id;
+        zh.SelectedId = translate.Id;
+        settings.Normalize();
+        Assert.True(en.Selected.IsDefault);
+        Assert.True(zh.Selected.IsDefault);
+        Assert.Equal(["default", "copy"], en.Items.Select(p => p.Id));
+        Assert.Single(zh.Items);
+
+        en.Items.Add(hints with { Name = "Personal" });
+        zh.Items.Add(translate with { Text = "自己的指令" });
+        en.SelectedId = hints.Id;
+        zh.SelectedId = translate.Id;
+        settings.Normalize();
+        Assert.Equal("Personal", en.Selected.Name);
+        Assert.Equal("自己的指令", zh.Selected.Text);
     }
 
     [Fact]
@@ -56,18 +85,20 @@ public class PromptTests
                 """);
             var store = new SettingsStore(path);
             var en = store.Settings.Prompts["en"];
-            en.SelectedId = "translate";
+            en.Add("Remove me", "Temporary");
+            var deleted = en.SelectedId;
             en.DeleteSelected();
             en.Add("Guide", "First line\nSecond line");
-            store.Settings.Prompts["zh"].SelectedId = "hints";
+            var zh = store.Settings.Prompts["zh"];
+            zh.Add("自定义", "请用中文回答。");
             store.SaveNow();
             var loaded = new SettingsStore(path).Settings;
             Assert.Equal("gemini", loaded.DefaultProvider);
             Assert.DoesNotContain("chat_destination", File.ReadAllText(path));
             Assert.DoesNotContain("chat_window", File.ReadAllText(path));
             Assert.Equal(en.Selected, loaded.Prompts["en"].Selected);
-            Assert.DoesNotContain(loaded.Prompts["en"].Items, p => p.Id == "translate");
-            Assert.Equal("hints", loaded.Prompts["zh"].SelectedId);
+            Assert.DoesNotContain(loaded.Prompts["en"].Items, p => p.Id == deleted);
+            Assert.Equal(zh.Selected, loaded.Prompts["zh"].Selected);
             Assert.DoesNotContain(loaded.Prompts["zh"].Items, p => p.Id == en.SelectedId);
         }
         finally { folder.Delete(recursive: true); }
@@ -84,21 +115,21 @@ public class PromptTests
         settings.Prompts.Remove("zh");
         settings.Normalize();
         Assert.Equal(original, en.Selected);
-        Assert.Equal(3, en.Items.Count);
-        Assert.Equal("Keep me", en.Items[2].Text);
+        Assert.Equal(2, en.Items.Count);
+        Assert.Equal("Keep me", en.Items[1].Text);
         Assert.True(settings.Prompts["zh"].Selected.IsDefault);
     }
 
     [Theory]
     [InlineData("en", "None")]
     [InlineData("zh", "无")]
-    public void NoneIsProtectedAndRestoredAfterDefault(string language, string label)
+    public void NoneRemainsAnOffSwitchOutsideTheSavedPromptList(string language, string label)
     {
         var settings = new AppSettings();
         var prompts = settings.Prompts[language];
-        prompts.Items.RemoveAll(p => p.IsNone);
+        prompts.Items.Add(new ChatPrompt("none", label, ""));
         settings.Normalize();
-        Assert.Equal([ChatPrompt.DefaultId, ChatPrompt.NoneId], prompts.Items.Take(2).Select(p => p.Id));
+        Assert.Equal([ChatPrompt.DefaultId, ChatPrompt.NoneId], prompts.Choices.Select(p => p.Id));
         prompts.SelectedId = ChatPrompt.NoneId;
         prompts.EditSelected("Edited", "Not empty");
         prompts.DeleteSelected();
@@ -106,7 +137,7 @@ public class PromptTests
         Assert.Equal(label, prompts.Selected.Name);
         Assert.Equal("", prompts.Selected.Text);
         Assert.True(prompts.Selected.IsReadOnly);
-        Assert.Single(prompts.Items, p => p.IsNone);
+        Assert.True(Assert.Single(prompts.Items).IsDefault);
     }
 
     private static string BrowserChannel()
@@ -376,6 +407,22 @@ public class PromptTests
         Assert.Equal("Latest", session?.Title);
         Assert.Equal(project, session?.Project);
         Assert.Equal(["Question", "Answer"], session!.History!.Select(m => m.Text));
+        Assert.Empty(await page.Locator("#prompt-textarea").InnerTextAsync());
+
+        var previous = session.Id;
+        await page.RouteAsync(provider.HomeUrl, route => route.FulfillAsync(new()
+        {
+            ContentType = "text/html",
+            Body = """<form><div id="prompt-textarea" role="textbox" contenteditable="true"></div></form>"""
+        }));
+        await chat.SwitchProjectAsync(page, provider, null);
+        Assert.Null(session);
+        await chat.TrySendOpeningPromptAsync();
+        Assert.NotNull(session);
+        Assert.NotEqual(previous, session.Id);
+        Assert.Null(session.Project);
+        Assert.Null(session.History);
+        Assert.Equal(provider.HomeUrl, page.Url);
         Assert.Empty(await page.Locator("#prompt-textarea").InnerTextAsync());
     }
 

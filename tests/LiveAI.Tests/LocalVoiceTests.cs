@@ -37,6 +37,30 @@ public class LocalVoiceTests
     }
 
     [Fact]
+    public void KokoroVoiceNamesPreserveTheModelsSpeakerOrder()
+    {
+        var speakers = KokoroSpeaker.All;
+        Assert.Equal(103, speakers.Count);
+        Assert.Equal(103, speakers.Select(s => s.Name).Distinct().Count());
+        Assert.Equal(103, speakers.Select(s => s.ChineseName ?? s.Name).Distinct().Count());
+        Assert.Equal(["Maple", "Sol", "Vale"], speakers.Take(3).Select(s => s.Name));
+        Assert.Equal("American English", speakers[0].Language);
+        Assert.Equal("British English", speakers[2].Language);
+        Assert.All(speakers.Take(58), s => Assert.True(s.IsFemale));
+        Assert.All(speakers.Skip(58), s => Assert.False(s.IsFemale));
+        Assert.All(speakers.Skip(3), s =>
+        {
+            Assert.Equal("Mandarin", s.Language);
+            Assert.False(string.IsNullOrWhiteSpace(s.ChineseName));
+        });
+        Assert.Equal("zf_001", speakers[3].Code);
+        Assert.Equal("zf_099", speakers[57].Code);
+        Assert.Equal("zm_009", speakers[58].Code);
+        Assert.Equal("zm_055", speakers[81].Code);
+        Assert.Equal("zm_100", speakers[102].Code);
+    }
+
+    [Fact]
     public void KokoroIsSeparateFromDictationModels()
     {
         var model = KokoroSpeech.Model;

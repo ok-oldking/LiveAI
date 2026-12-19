@@ -39,8 +39,10 @@ If Windows speech is unavailable, LiveAI uses the chat site's reader or leaves a
 reading off for Codex and Claude Code. Existing reader selections are preserved.
 
 For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8** and
-click **Download** once (168 MiB). It runs offline on the CPU. Try speaker IDs 0–102
-with the bilingual preview. **audio.cpp** remains available for voice cloning.
+click **Download** once (168 MiB). It runs offline on the CPU. Pick a voice by name,
+sex and accent, then try the bilingual preview. LiveAI gives the 100 numbered Mandarin
+voices display names and keeps Kokoro's names for Maple, Sol and Vale.
+**audio.cpp** remains available for voice cloning.
 
 **Recording** and **Reading aloud** share one **Download from** preference for sherpa-onnx.
 Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope
@@ -61,19 +63,21 @@ title to see the full name. Use **New chat** to start a separate conversation.
 - **Project** lets you search by name. Switching projects opens the latest chat or an
   empty draft if there are no chats. This doesn't send an opening prompt. LiveAI uses
   the latest activity time when available and otherwise follows the order in the
-  project's chat list. The selection also filters **Recent chats** and sets where
-  **New chat** opens. Choose **None** to clear the filter and keep the current chat open.
-- **Codex** and **Claude Code** offer a local project named after the selected prompt.
-  They also list local workspace folders with saved chats. Hover over a project to see its path.
+  project's chat list. The selection also filters **Recent chats**.
+  Choose **None** under **Project** to clear the filter and open a blank draft.
+  The previous conversation stays in **Recent chats**.
+- **Codex** and **Claude Code** use local projects.
+  Both also list folders with saved chats. Hover over a folder to see its path.
   ChatGPT web lists projects from the sidebar. If a project has no visible chat links, LiveAI
   checks its page in a temporary background tab. Gemini offers **None**.
-- **Prompt** sets the opening instructions for the next conversation you start or reopen.
+- **Prompt** selects the instructions for your next chat.
   **None** skips the opening message. The **Default** prompt asks the assistant to interpret
   dictation errors using context and screenshots and to give a short spoken summary before
   charts, images, tables or code.
 
-LiveAI sends the opening prompt separately without a screenshot and hides the setup exchange
-from the overlay and read-aloud. Browser mode starts a fresh chat at launch after sign-in.
+Codex receives instructions when the thread starts. For other providers LiveAI sends the opening prompt separately
+without a screenshot and hides the setup exchange from the overlay and read-aloud.
+Browser mode starts a fresh chat at launch after sign-in.
 Codex and Claude Code each remember their last saved chat. Opening an existing local chat sends nothing.
 
 When you reopen a chat, LiveAI skips a prompt it finds in loaded user messages or its saved
@@ -82,42 +86,54 @@ makes it a new prompt. LiveAI stores conversation IDs, prompt names and text fin
 `chat-prompts.json` for web chats.
 Without a saved record it can only check messages the provider loads.
 
-In **Settings → Prompts**, choose **Add prompt** to make an editable copy. **Default** and
-**None** are read-only. Changes save automatically. English and Simplified Chinese each have
-their own list and selection in `config.json` under `prompts`. Switch the app language in
-**Settings → General** to edit the other list.
+Each language starts with just **Default**. Choose **None** to turn instructions off.
+In **Settings → Prompts**, choose **Add prompt** to make an editable copy. Changes save
+automatically. You can also add a prompt with a unique `id`, `name` and `text` to
+`prompts.en.items` or `prompts.zh.items` in `config.json` while LiveAI is closed.
+Set that language's `selected_id` to the new ID to select it. The IDs `default` and `none`
+are reserved. LiveAI preserves custom prompts and any old samples you edited or renamed.
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
 
 ### Start a LiveAI project chat
 
-In Codex or Claude Code, choose **Prompt**, then **New chat**. LiveAI creates or reuses
-`liveai-{prompt_name}`. For example, **Game guide** opens a new conversation in
-`liveai-Game guide`. If you have no saved chats, you can simply ask your first question.
-LiveAI sends the selected instructions once before that question. Changing the prompt
-leaves the current conversation alone. A workspace you explicitly pick outside LiveAI's
-projects takes precedence until you clear the project selection.
+In Codex or Claude Code, choose **Prompt**, then **New chat**. If you have no saved chats,
+you can simply ask your first question.
 
-Codex registers a local project with the app server when supported. Older versions
-use the workspace folder alone. Claude Code groups sessions by that same folder under
-`projects` in LiveAI's settings directory. Each provider keeps its own chat history.
-These projects are local to this computer. LiveAI doesn't create cloud projects in
-ChatGPT or Claude.ai. With **Prompt → None**, LiveAI skips setup and uses the current
-folder or the original **LiveAI** folder if there's no current project.
+**Codex** creates a local project for each prompt name, such as **LiveAI - Default** or
+**LiveAI - Coach**, under `projects` in LiveAI’s settings directory. Editing the text reuses the
+project for new chats. Renaming the prompt selects a new project. **Prompt → None** uses
+**LiveAI - None** without custom instructions. The default prompt omits the request to say “Ready”.
+Choosing a folder filters history. Existing chats stay in their original projects.
+
+LiveAI enables Codex’s local memory when starting or resuming a thread through its app server.
+Codex shares this memory across local projects and can generate memories from eligible chats
+in the background. This does not import ChatGPT memories or change your global Codex settings.
+When Desktop handles a queued message, its own settings apply.
+
+**Claude Code** groups sessions by prompt in `projects/liveai-{prompt_name}` under LiveAI's settings directory
+and sends the selected instructions once before the first question. A folder you explicitly
+pick outside LiveAI's projects takes precedence. **Prompt → None** skips setup and uses
+the current folder or the original **LiveAI** folder.
 
 In C#, use the active `ILocalChatBackend` and the current `ChatSession` to start a chat
-with a one-time custom prompt. This leaves the prompt selected in the overlay unchanged.
+with a custom prompt. This leaves the prompt selected in the overlay unchanged.
 
 ```csharp
-var prompt = new ChatPrompt("guide", "Game guide", "Give one hint at a time. For now, reply Ready.");
+var prompt = new ChatPrompt("guide", "Game guide", "Give one hint at a time.");
 backend.OpenProjectChat(session.Id, backend.LiveAIProject(prompt), prompt);
 ```
 
 ### Use Codex
 
 LiveAI works with the local Codex chats that Codex Desktop and the Codex CLI share.
-It runs `codex app-server` from the Codex CLI, so install the CLI and make sure `codex` is on PATH.
+On Windows, LiveAI finds the installed Codex Desktop package and runs its bundled
+`codex app-server`. Desktop can stay closed. No separate CLI installation or PATH
+change is needed. If the bundled executable is unavailable, LiveAI looks for
+`codex.exe` or `codex.cmd` on PATH.
+Sign in to Codex first. LiveAI uses that login directly. Creating projects and applying
+prompts requires no browser or separate ChatGPT sign-in.
 
 1. In **Settings → Chat and browser**, set **Chat provider** to **Codex**. The page becomes **Chat**.
 2. Choose **Prompt** and **New chat** in the overlay, or click the conversation name

@@ -102,7 +102,7 @@ public sealed class AppSettings
         SttInputDevice ??= "";
         if (PlayingBackend is not ("windows" or "sherpa" or "web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         WindowsVoiceId ??= "";
-        if (KokoroSpeaker is < 0 or >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
+        if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.
         if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
         if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.CodexAppServerBackend.Id or Chat.ClaudeCodeBackend.Id)) DefaultProvider = d.DefaultProvider;

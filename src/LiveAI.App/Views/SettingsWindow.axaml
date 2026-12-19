@@ -123,7 +123,7 @@
             <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
               <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
-                <TextBlock IsVisible="{Binding IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'Choose a prompt and select New chat to create or reuse its local project. Hold your shortcut in any game to ask a question.'}" />
+                <TextBlock IsVisible="{Binding IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'Choose a prompt and select New chat. Hold your shortcut in any game to ask a question.'}" />
                 <TextBlock IsVisible="{Binding !IsLocalProvider}" TextWrapping="Wrap" Text="{l:Tr 'LiveAI talks to ChatGPT or Gemini in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question.'}" />
               </StackPanel>
             </Border>
@@ -253,8 +253,8 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="cardTitle" Text="Codex" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'LiveAI reads your local Codex chats with the Codex CLI. Codex Desktop answers chats it has open; LiveAI answers the others.'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Install the Codex CLI and make sure codex is on PATH.'}" />
+                           Text="{l:Tr 'Codex uses local memory and a local project named after each prompt. Sign in to Codex to get started.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'LiveAI finds Codex Desktop automatically, even when it is closed. You can also use the Codex CLI on PATH.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card" IsVisible="{Binding !IsLocalProvider}">
@@ -270,7 +270,9 @@
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Prompts'}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap"
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding IsCodexProvider}"
+                       Text="{l:Tr 'New Codex chats use the selected prompt as instructions. Choose None to skip instructions.'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsCodexProvider}"
                        Text="{l:Tr 'LiveAI sends the selected prompt when you start a chat or reopen one that lacks it. Choose None to skip it. Each language has its own prompts.'}" />
             <Border Classes="card">
               <StackPanel Spacing="12">
@@ -415,9 +417,10 @@
                               ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
                   </Grid>
                   <Grid ColumnDefinitions="140,*" IsVisible="{Binding KokoroInstalled}">
-                    <TextBlock Classes="label" Text="{l:Tr 'Speaker ID'}" />
-                    <NumericUpDown Grid.Column="1" AutomationProperties.Name="{l:Tr 'Speaker ID'}" Minimum="0" Maximum="{Binding LastSpeaker}"
-                                   FormatString="0" Value="{Binding KokoroSpeaker}" Width="140" HorizontalAlignment="Left" />
+                    <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
+                    <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}" HorizontalAlignment="Stretch"
+                              IsTextSearchEnabled="True" MaxDropDownHeight="320"
+                              ItemsSource="{Binding KokoroSpeakers}" SelectedIndex="{Binding KokoroSpeakerIndex}" />
                   </Grid>
                   <StackPanel IsVisible="{Binding !KokoroInstalled}" Spacing="6">
                     <Button Classes="accent" Command="{Binding DownloadKokoroCommand}" IsVisible="{Binding !IsDownloadingKokoro}"
