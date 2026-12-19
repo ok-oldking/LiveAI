@@ -19,6 +19,20 @@ While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
 same chat. The partial reply stays in the overlay. Clear the text to bring **Stop** back.
 
+In **Settings → Recording**, choose a model and click **Download** once. A check mark
+means the model is installed. You only need one.
+
+| Dictation | Model | Download |
+| --- | --- | ---: |
+| Mandarin and English, including both in one sentence | X-ASR INT8 (default) | 168 MiB |
+| Mandarin only | Paraformer | 213 MiB |
+| English, prioritize accuracy | Parakeet 0.6B v2 | 631 MiB |
+| English, prioritize speed | Parakeet 110M | 437 MiB |
+
+Saved SenseVoice Small selections now use X-ASR. Saved Zipformer CTC selections now use
+Paraformer. Download the replacement model if it has no check mark. NeMo Conformer
+remains available while selected.
+
 On first start the settings window opens on **Chat and browser**: show the browser, sign in to
 ChatGPT or Gemini once, and you are set. Settings from the Python app
 (`%APPDATA%\Live GPT\config.json`) and its browser profile, with your ChatGPT and Gemini

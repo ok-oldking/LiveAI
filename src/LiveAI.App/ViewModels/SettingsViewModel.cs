@@ -83,10 +83,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<Choice> SpeechModelChoices { get; } = [];
     public IReadOnlyList<Choice> SpeechSources { get; } =
         SpeechModelSource.All.Select(s => new Choice(s.Key, T(s.Label))).ToList();
-    public IReadOnlyList<Choice> SpeechLanguages { get; } =
-        [new("auto", T("Detect automatically")), new("zh", T("Mostly Chinese")), new("en", T("Mostly English"))];
     public ObservableCollection<Choice> Microphones { get; } = [];
-    public bool ShowSpeechLanguage => UseLocalRecording && SpeechModel is { } m && SpeechModels.Get(m.Value).Kind == SpeechModelKind.SenseVoice;
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
     public string VersionLabel => T("Version {0}", Version);
@@ -109,10 +106,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private bool _captureCursor;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSpeechLanguage))] private bool _useLocalRecording;
+    [ObservableProperty] private bool _useLocalRecording;
     [ObservableProperty] private bool _useWebRecording;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowSpeechLanguage))] private Choice? _speechModel;
-    [ObservableProperty] private Choice? _speechLanguage;
+    [ObservableProperty] private Choice? _speechModel;
     [ObservableProperty] private Choice? _microphone;
     [ObservableProperty] private Choice? _speechSource;
     [ObservableProperty] private bool _speechModelInstalled;
@@ -162,7 +158,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadSpeechModels();
         SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource) ?? SpeechSources[0];
         _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
-        SpeechLanguage = SpeechLanguages.FirstOrDefault(c => c.Value == S.SttLanguage) ?? SpeechLanguages[0];
         Microphones.Clear();
         Microphones.Add(new Choice("", T("Windows default")));
         foreach (var name in _host.Dictation.InputDevices()) Microphones.Add(new Choice(name, name));
@@ -217,10 +212,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         _loading = true;
         var selected = SpeechModel?.Value ?? S.SttModel;
         SpeechModelChoices.Clear();
-        foreach (var model in SpeechModels.All)
+        foreach (var model in SpeechModels.Choices(selected))
         {
-            var state = SpeechModels.IsInstalled(model) ? $" · {T("downloaded")}" : "";
-            SpeechModelChoices.Add(new Choice(model.Key, $"{T(model.Languages)} · {model.Label}{state}"));
+            var installed = SpeechModels.IsInstalled(model) ? "✓ " : "";
+            SpeechModelChoices.Add(new Choice(model.Key, $"{installed}{T(model.Languages)} · {model.Label} · {model.SizeLabel}"));
         }
         SpeechModel = SpeechModelChoices.FirstOrDefault(c => c.Value == selected) ?? SpeechModelChoices[0];
         _loading = wasLoading;
@@ -248,7 +243,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             var name = SpeechModels.Get(download.ModelKey!).Label;
             var source = SpeechModelSource.All.FirstOrDefault(s => s.Key == progress.Source)?.Label ?? progress.Source;
             SpeechDownloadPercent = progress.Fraction * 100;
-            SpeechModelStatus = T("Downloading {0} from {1}: {2:F0} of {3:F0} MB", name, T(source),
+            SpeechModelStatus = T("Downloading {0} from {1}: {2:F0} of {3:F0} MiB", name, T(source),
                 progress.Downloaded / 1048576d, progress.Total / 1048576d);
         }
         else if (download.ModelKey == model.Key && download.Error.Length > 0)
@@ -371,7 +366,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
     }
-    partial void OnSpeechLanguageChanged(Choice? value) { if (value is not null) Save(s => s.SttLanguage = value.Value); }
     partial void OnMicrophoneChanged(Choice? value) { if (value is not null) Save(s => s.SttInputDevice = value.Value); }
     partial void OnUseLocalVoiceChanged(bool value) => Save(s => s.PlayingBackend = value ? "audiocpp" : "web");
     partial void OnAudioCppFolderChanged(string value)

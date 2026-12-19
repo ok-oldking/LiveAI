@@ -45,7 +45,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
     public void PreloadSpeech()
     {
-        if (UsesLocalRecording) Dictation.Preload(Settings.SttModel, Settings.SttLanguage);
+        if (UsesLocalRecording) Dictation.Preload(Settings.SttModel);
     }
 
     public PlatformServices Platform { get; }

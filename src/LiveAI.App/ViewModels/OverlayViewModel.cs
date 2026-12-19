@@ -808,9 +808,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             _dictationScreenshot = screenshot;
             var cancel = new CancellationTokenSource();
-            cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true));
+            cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, cancel: true));
             _startCancel = cancel;
-            _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttLanguage, _host.Settings.SttInputDevice);
+            _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttInputDevice);
             return;
         }
         _dictationScreenshotAttached = screenshot is not null;
@@ -820,13 +820,13 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void FinishListening(string tabId)
     {
-        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: false);
+        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, cancel: false);
         else RemoteDictation?.RequestFinishDictation(tabId);
     }
 
     private void CancelListening(string tabId)
     {
-        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, _host.Settings.SttLanguage, cancel: true);
+        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, cancel: true);
         else RemoteDictation?.RequestCancelDictation(tabId);
     }
 

@@ -338,7 +338,7 @@
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Fast and private: a speech model is downloaded once, then everything runs offline.'}" />
                   </StackPanel>
                 </RadioButton>
-                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="28,0,0,4" IsVisible="{Binding UseLocalRecording}">
+                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="28,0,0,4" IsVisible="{Binding UseLocalRecording}">
                   <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Speech model'}" />
                   <ComboBox AutomationProperties.Name="{l:Tr 'Speech model'}" Grid.Row="0" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding SpeechModelChoices}" SelectedItem="{Binding SpeechModel}" />
@@ -358,11 +358,8 @@
                   <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Download from'}" />
                   <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
-                  <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Language'}" IsVisible="{Binding ShowSpeechLanguage}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Language'}" Grid.Row="3" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding SpeechLanguages}" SelectedItem="{Binding SpeechLanguage}" IsVisible="{Binding ShowSpeechLanguage}" />
-                  <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'Microphone'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Row="4" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                  <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Microphone'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Row="3" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
                 </Grid>
                 <RadioButton GroupName="recording" IsChecked="{Binding UseWebRecording}" IsVisible="{Binding !IsLocalProvider}">

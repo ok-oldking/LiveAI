@@ -58,10 +58,8 @@ public sealed class AppSettings
     /// <summary>"web" (the chat site's Read aloud) or "audiocpp".</summary>
     public string PlayingBackend { get; set; } = "web";
 
-    /// <summary>For SenseVoice: "auto", "zh" or "en".</summary>
-    public string SttLanguage { get; set; } = "auto";
     /// <summary>A key of <see cref="Voice.SpeechModels.All"/>; downloaded in Settings.</summary>
-    public string SttModel { get; set; } = Voice.SpeechModels.SenseVoice;
+    public string SttModel { get; set; } = Voice.SpeechModels.XAsr;
     /// <summary>Where speech models download from; empty picks by language (ModelScope for Chinese).</summary>
     public string SttDownloadSource { get; set; } = "";
     public string SttInputDevice { get; set; } = "";
@@ -96,7 +94,6 @@ public sealed class AppSettings
         if (RecordingBackend is not ("web" or "sherpa")) RecordingBackend = d.RecordingBackend;
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
         if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
-        if (SttLanguage is not ("auto" or "zh" or "en")) SttLanguage = "auto";
         SttInputDevice ??= "";
         if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.

@@ -5,7 +5,7 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Voice;
 
-public enum SpeechModelKind { SenseVoice, ZipformerCtc, NemoCtc, NemoTransducer }
+public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer }
 
 public sealed record SpeechModelFile(string Name, long Size, string Sha256);
 
@@ -23,8 +23,8 @@ public sealed record SpeechModel(
     IReadOnlyList<SpeechModelFile> Files)
 {
     public long Size => Files.Sum(f => f.Size);
-    public string SizeLabel => $"{Size / 1024d / 1024:F0} MB";
-    public string ModelFile(string name) => Files.First(f => f.Name.EndsWith(name, StringComparison.Ordinal)).Name;
+    public string SizeLabel => $"{Size / 1024d / 1024:F0} MiB";
+    public string ModelFile(string prefix) => Files.Single(f => f.Name.StartsWith(prefix, StringComparison.Ordinal)).Name;
 }
 
 /// <summary>Where models are downloaded from.</summary>
@@ -66,29 +66,29 @@ public sealed record SpeechModelSource(string Key, string Label)
 /// <summary>The best sherpa-onnx models for dictation, by language.</summary>
 public static class SpeechModels
 {
-    public const string SenseVoice = "zh_sense_voice_small_int8";
-    public const string ZipformerChinese = "zh_zipformer_ctc_int8_2025_07_03";
+    public const string XAsr = "zh_en_x_asr_punct_int8_2026_06_03";
+    public const string Paraformer = "zh_paraformer_int8";
     public const string ParakeetLarge = "en_parakeet_tdt_0_6b_v2_int8";
     public const string ParakeetSmall = "en_parakeet_tdt_ctc_110m";
     public const string ConformerSmall = "en_nemo_conformer_ctc_small_int8";
 
     public static IReadOnlyList<SpeechModel> All { get; } =
     [
-        new(SenseVoice, "SenseVoice Small", "Chinese + English", SpeechModelKind.SenseVoice,
-            "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
-            "Mr7Cat/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+        new(XAsr, "X-ASR INT8", "Chinese + English", SpeechModelKind.ZipformerTransducer,
+            "csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03", null,
             [
-                new("model.int8.onnx", 237_115_547, "12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d"),
-                new("tokens.txt", 315_894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+                new("encoder-epoch-99-avg-1.int8.onnx", 161_744_450, "fe0198b52626f2a1012ebb6d6a7259c5137c4c964f3a524135e353f4687b5d14"),
+                new("decoder-epoch-99-avg-1.onnx", 11_309_084, "a9fe7c320337e6f510809c028a8accf074d45f42aab852e2d29830babc41a3f9"),
+                new("joiner-epoch-99-avg-1.int8.onnx", 2_581_422, "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"),
+                new("tokens.txt", 58_806, "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"),
             ]),
-        new(ZipformerChinese, "Zipformer CTC", "Chinese (most accurate)", SpeechModelKind.ZipformerCtc,
-            "csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03",
-            "csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03",
+        new(Paraformer, "Paraformer", "Mandarin", SpeechModelKind.Paraformer,
+            "csukuangfj/sherpa-onnx-paraformer-bilingual-zh-en", null,
             [
-                new("model.int8.onnx", 367_074_356, "e291b9c468b651e2697caa09bc684326c3addc6a019e78eb537cfd1a8248ca07"),
-                new("tokens.txt", 13_366, "6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd"),
+                new("model.int8.onnx", 223_385_835, "9ada9127ca5b82320385ac12340eb8b05dee64fd45cf8cf593ec693826ec2fd7"),
+                new("tokens.txt", 75_756, "59aba8873a2ed1e122c25fee421e25f283b63290efbde85c1f01a853d83cb6e6"),
             ]),
-        new(ParakeetLarge, "Parakeet TDT 0.6B v2", "English (most accurate)", SpeechModelKind.NemoTransducer,
+        new(ParakeetLarge, "Parakeet 0.6B v2", "English (accuracy)", SpeechModelKind.NemoTransducer,
             "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8", null,
             [
                 new("encoder.int8.onnx", 652_282_309, "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b"),
@@ -96,7 +96,7 @@ public static class SpeechModels
                 new("joiner.int8.onnx", 1_739_080, "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428"),
                 new("tokens.txt", 9_384, "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"),
             ]),
-        new(ParakeetSmall, "Parakeet TDT-CTC 110M", "English (fast)", SpeechModelKind.NemoCtc,
+        new(ParakeetSmall, "Parakeet 110M", "English (fast)", SpeechModelKind.NemoCtc,
             "csukuangfj/sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000",
             "mariolux/sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000",
             [
@@ -116,12 +116,17 @@ public static class SpeechModels
 
     public static SpeechModel Get(string key) => All.FirstOrDefault(m => m.Key == key) ?? All[0];
 
+    /// <summary>Keep the legacy Conformer available only while it is selected.</summary>
+    public static IEnumerable<SpeechModel> Choices(string selected) =>
+        All.Where(m => m.Key != ConformerSmall || m.Key == selected);
+
     /// <summary>The catalog key for a saved choice, including the Python app's older keys.</summary>
     public static string Migrate(string key) =>
         All.Any(m => m.Key == key) ? key
+        : key == "zh_zipformer_ctc_int8_2025_07_03" ? Paraformer
         : key == "en_parakeet_tdt_ctc_110m_int8" ? ParakeetSmall
         : key.StartsWith("en_", StringComparison.Ordinal) ? ParakeetLarge
-        : SenseVoice;
+        : XAsr;
 
     public static string Directory(SpeechModel model) => Path.Combine(Root, model.Key);
 

@@ -36,40 +36,62 @@ public class LocalSpeechTests
             SpeechModelSource.Order(SpeechModelSource.ModelScope));
         Assert.Equal("https://hf-mirror.com/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/tokens.txt",
             SpeechModelSource.Url(SpeechModelSource.HuggingFaceMirror, parakeet, "tokens.txt"));
-        var senseVoice = SpeechModels.Get(SpeechModels.SenseVoice);
-        Assert.StartsWith("https://modelscope.cn/models/", SpeechModelSource.Url(SpeechModelSource.ModelScope, senseVoice, "tokens.txt"));
+        var fastEnglish = SpeechModels.Get(SpeechModels.ParakeetSmall);
+        Assert.StartsWith("https://modelscope.cn/models/", SpeechModelSource.Url(SpeechModelSource.ModelScope, fastEnglish, "tokens.txt"));
     }
 
     [Fact]
     public void OlderSpeechModelChoicesMapToAListedModel()
     {
-        var settings = new AppSettings { SttModel = "en_parakeet_tdt_ctc_110m_int8", SttLanguage = "ja", SttDownloadSource = "nowhere" };
+        var settings = new AppSettings { SttModel = "en_parakeet_tdt_ctc_110m_int8", SttDownloadSource = "nowhere" };
         settings.Normalize();
         Assert.Equal(SpeechModels.ParakeetSmall, settings.SttModel);
-        Assert.Equal("auto", settings.SttLanguage);
         Assert.Equal("", settings.SttDownloadSource);
 
         Assert.Equal(SpeechModels.ParakeetLarge, SpeechModels.Migrate("en_moonshine_tiny_int8"));
-        Assert.Equal(SpeechModels.ZipformerChinese, SpeechModels.Migrate("zh_zipformer_ctc_int8_2025_07_03"));
-        Assert.Equal(SpeechModels.SenseVoice, SpeechModels.Migrate("zh_paraformer_int8"));
+        Assert.Equal(SpeechModels.Paraformer, SpeechModels.Migrate("zh_zipformer_ctc_int8_2025_07_03"));
+        Assert.Equal(SpeechModels.Paraformer, SpeechModels.Migrate("zh_paraformer_int8"));
+    }
+
+    [Fact]
+    public void PickerShowsFourModelsAndPreservesAnExistingConformerSelection()
+    {
+        string[] choices = [SpeechModels.XAsr, SpeechModels.Paraformer, SpeechModels.ParakeetLarge, SpeechModels.ParakeetSmall];
+        foreach (var selected in choices)
+            Assert.Equal(choices, SpeechModels.Choices(selected).Select(m => m.Key));
+        Assert.Equal(choices.Append(SpeechModels.ConformerSmall), SpeechModels.Choices(SpeechModels.ConformerSmall).Select(m => m.Key));
+    }
+
+    [Fact]
+    public void XAsrIsTheDefaultAndReplacesSavedSenseVoiceSelections()
+    {
+        Assert.Equal(SpeechModels.XAsr, new AppSettings().SttModel);
+        var settings = new AppSettings { SttModel = "zh_sense_voice_small_int8" };
+        settings.Normalize();
+        Assert.Equal(SpeechModels.XAsr, settings.SttModel);
+        var model = SpeechModels.Get(settings.SttModel);
+        Assert.Equal(SpeechModelKind.ZipformerTransducer, model.Kind);
+        Assert.Equal("encoder-epoch-99-avg-1.int8.onnx", model.ModelFile("encoder"));
+        Assert.Equal("decoder-epoch-99-avg-1.onnx", model.ModelFile("decoder"));
+        Assert.Equal("joiner-epoch-99-avg-1.int8.onnx", model.ModelFile("joiner"));
     }
 
     /// <summary>Runs with models in .cache\models and samples in .cache\speech-samples.</summary>
     [Theory]
-    [InlineData(SpeechModels.SenseVoice, "auto", "zh.wav")]
-    [InlineData(SpeechModels.SenseVoice, "auto", "en.wav")]
-    [InlineData(SpeechModels.ConformerSmall, "", "en.wav")]
-    [InlineData(SpeechModels.ParakeetSmall, "", "en.wav")]
-    [InlineData(SpeechModels.ParakeetLarge, "", "en.wav")]
-    [InlineData(SpeechModels.ZipformerChinese, "", "zh.wav")]
-    public void RecognizesSpeech(string model, string language, string sample)
+    [InlineData(SpeechModels.XAsr, "zh.wav")]
+    [InlineData(SpeechModels.XAsr, "en.wav")]
+    [InlineData(SpeechModels.ConformerSmall, "en.wav")]
+    [InlineData(SpeechModels.ParakeetSmall, "en.wav")]
+    [InlineData(SpeechModels.ParakeetLarge, "en.wav")]
+    [InlineData(SpeechModels.Paraformer, "zh.wav")]
+    public void RecognizesSpeech(string model, string sample)
     {
         var samplePath = Path.Combine(Cache, "speech-samples", sample);
         SpeechModels.Root = Path.Combine(Cache, "models");
         if (!File.Exists(samplePath) || !SpeechModels.IsInstalled(SpeechModels.Get(model))) return;
 
         using var recognizer = new LocalSpeechRecognizer();
-        var text = recognizer.Transcribe(model, language, ReadWav(samplePath));
+        var text = recognizer.Transcribe(model, ReadWav(samplePath));
         File.AppendAllText(Path.Combine(Cache, "speech-results.txt"), $"{model} {sample}: {text}\n");
         Assert.True(text.Count(char.IsLetterOrDigit) >= 5, $"Recognized only '{text}'");
     }
