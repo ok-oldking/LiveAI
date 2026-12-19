@@ -228,10 +228,15 @@ Publishing a stable release uploads its installer and full package to the mirror
 notes, from `.github/workflows/mirrorchyan_release.yml` and `mirrorchyan_release_note.yml`. Both need
 the `MirrorChyanUploadToken` Actions secret; without it they fail and the GitHub release is unaffected.
 
-To try the mirror against the real API, put a CDK in `mirror-cdk.local.txt` in the repository root —
-one key per line, gitignored — or in `LIVEAI_MIRROR_CDK`, and run `dotnet test --filter MirrorCdkCheck
--l "console;verbosity=detailed"`. It skips without one. Each query that carries a CDK counts against
-that key's daily downloads.
+Tests skip live release checks by default, even with a saved CDK. Each Mirror酱 query with a CDK
+counts against its daily download quota. To run a live check, opt in for that command only.
+
+- Mirror酱 uses `dotnet test --filter MirrorCdkCheck --environment LIVEAI_LIVE_MIRROR=1`. Supply a
+  CDK in `LIVEAI_MIRROR_CDK` or `mirror-cdk.local.txt` in the repository root (gitignored, one key per line).
+- GitHub uses `dotnet test --filter LiveReleaseCheck --environment LIVEAI_LIVE=1`.
+
+The end-to-end upgrade tests also require `LIVEAI_LIVE_FROM` set to an older release tag. Both
+download that release from GitHub, so the mirror upgrade requires both opt-ins.
 
 ## Architecture
 

@@ -5,13 +5,11 @@ using Xunit.Abstractions;
 namespace LiveAI.Tests;
 
 /// <summary>
-/// The mirror source against the real Mirror酱 API, with a real CDK. CI never runs this: it needs a
-/// CDK, which comes from <c>mirror-cdk.local.txt</c> in the repository root (gitignored, one key per
-/// line) or from <c>LIVEAI_MIRROR_CDK</c>, and the test skips when there is neither.
+/// Live Mirror酱 checks require an explicit opt-in and a CDK. Each CDK query uses daily quota.
 /// <code>
-/// dotnet test --filter MirrorCdkCheck -l "console;verbosity=detailed"
+/// dotnet test --filter MirrorCdkCheck --environment LIVEAI_LIVE_MIRROR=1 -l "console;verbosity=detailed"
 /// </code>
-/// Every query carrying a CDK counts against that key's daily downloads, so one run uses one key.
+/// The upgrade test also needs LIVEAI_LIVE=1 and LIVEAI_LIVE_FROM for the older GitHub release.
 /// </summary>
 public class MirrorCdkCheck(ITestOutputHelper output)
 {
@@ -77,6 +75,8 @@ public class MirrorCdkCheck(ITestOutputHelper output)
     [SkippableFact]
     public async Task An_older_release_updates_through_the_mirror()
     {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_LIVE") != "1",
+            "Downloading the older release from GitHub requires LIVEAI_LIVE=1.");
         var cdk = FindCdk();
         Skip.If(cdk is null, $"No CDK: put one in {CdkFileName} or LIVEAI_MIRROR_CDK.");
         var from = Environment.GetEnvironmentVariable("LIVEAI_LIVE_FROM");
@@ -133,6 +133,8 @@ public class MirrorCdkCheck(ITestOutputHelper output)
     /// <summary>The first key in the local file, or the environment variable.</summary>
     private static string? FindCdk()
     {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_LIVE_MIRROR") != "1",
+            "Live MirrorChyan checks use CDK quota and require LIVEAI_LIVE_MIRROR=1.");
         var fromEnvironment = Environment.GetEnvironmentVariable("LIVEAI_MIRROR_CDK")?.Trim();
         if (!string.IsNullOrWhiteSpace(fromEnvironment)) return fromEnvironment;
 

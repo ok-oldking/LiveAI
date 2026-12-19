@@ -6,7 +6,7 @@ namespace LiveAI.Tests;
 /// <summary>
 /// The update against LiveAI's real GitHub releases. CI never runs this: set <c>LIVEAI_LIVE=1</c>.
 /// <code>
-/// $env:LIVEAI_LIVE='1'; dotnet test --filter LiveReleaseCheck -l "console;verbosity=detailed"
+/// dotnet test --filter LiveReleaseCheck --environment LIVEAI_LIVE=1 -l "console;verbosity=detailed"
 /// </code>
 /// <para>
 /// The first test needs only the network. The second one is the whole thing end to end and downloads
