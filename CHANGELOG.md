@@ -3,6 +3,25 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.1.4
+
+- LiveAI finds the Codex app server bundled with Codex Desktop on Windows. Desktop can
+  stay closed. The Codex CLI on PATH still works.
+- New Codex chats use local memory and a project named after your prompt, such as
+  `LiveAI - Default`. LiveAI applies the instructions without opening a browser or sending
+  a setup message. Your global Codex settings stay unchanged.
+- The project picker preloads local folders and reuses the list when reopened. Choosing
+  **Project → None** opens a blank draft and keeps the previous conversation in Recent chats.
+- Start with a general-purpose default prompt or add your own in Settings. Existing custom
+  prompts and edited samples are preserved.
+- X-ASR is the new default for local dictation. Saved SenseVoice Small and Zipformer CTC
+  selections switch to X-ASR and Paraformer respectively. Download the replacement model
+  in Settings if it has no check mark.
+- New installations use Windows voices for read-aloud when available. You can also
+  download Kokoro and choose a Mandarin or English voice by name.
+- Fixed Settings getting hidden behind the overlay and added a retry when audio.cpp
+  disconnects before playback starts.
+
 ## v0.1.3
 
 - Use Codex or Claude Code from the overlay with local speech recognition, streaming replies,
