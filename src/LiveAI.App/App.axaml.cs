@@ -132,6 +132,7 @@ public partial class App : Application
         if (_host is null) return;
         if (_settings is { IsVisible: true })
         {
+            if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
             _settings.Activate();
             return;
         }

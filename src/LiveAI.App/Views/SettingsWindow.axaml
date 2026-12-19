@@ -9,6 +9,7 @@
         Title="{l:Tr 'LiveAI settings'}"
         Width="920" Height="660" MinWidth="760" MinHeight="480"
         WindowStartupLocation="CenterScreen"
+        Topmost="{Binding $self.IsActive}"
         Icon="/Assets/liveai.ico"
         Background="#0A1128"
         Foreground="{StaticResource TextBrush}">
