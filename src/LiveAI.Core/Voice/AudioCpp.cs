@@ -483,10 +483,9 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
                     if (!await chunks.MoveNextAsync()) yield break;
                     chunk = chunks.Current;
                 }
-                catch (GpuFailureException) when (!produced && attempt == 0)
+                catch (Exception error) when (ShouldRetry(error, attempt, produced, ct))
                 {
-                    // The CUDA context is gone (often a driver reset after sleep): restart once.
-                    Log.Warning("audio.cpp hit a CUDA error or crashed; restarting the server and retrying");
+                    Log.Warning($"Restarting audio.cpp and retrying the sentence: {error.Message}");
                     Stop();
                     break;
                 }
@@ -494,6 +493,17 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
                 yield return chunk;
             }
         }
+    }
+
+    internal static bool ShouldRetry(Exception error, int attempt, bool produced, CancellationToken ct)
+    {
+        // Never replay audio already handed to the player.
+        if (attempt != 0 || produced || ct.IsCancellationRequested) return false;
+        // A GPU reset can kill the server after HTTP headers but before the first audio chunk.
+        if (error is HttpRequestException { InnerException: IOException io }) error = io;
+        return error is GpuFailureException
+            or HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+            or IOException { InnerException: SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted } };
     }
 
     private async IAsyncEnumerable<float[]> SynthesizeOnceAsync(string text, [EnumeratorCancellation] CancellationToken ct)

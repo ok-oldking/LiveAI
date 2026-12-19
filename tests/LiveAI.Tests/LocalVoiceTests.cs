@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Platform;
@@ -8,6 +9,26 @@ namespace LiveAI.Tests;
 public class LocalVoiceTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    [Fact]
+    public void AudioCppRetriesAStreamResetOnlyOnceBeforeTheFirstChunk()
+    {
+        var reset = new IOException("Connection lost", new SocketException((int)SocketError.ConnectionReset));
+        Assert.True(AudioCppSpeechServer.ShouldRetry(reset, 0, false, default));
+        Assert.False(AudioCppSpeechServer.ShouldRetry(reset, 1, false, default));
+        Assert.False(AudioCppSpeechServer.ShouldRetry(reset, 0, true, default));
+        Assert.False(AudioCppSpeechServer.ShouldRetry(reset, 0, false, new CancellationToken(canceled: true)));
+    }
+
+    [Fact]
+    public void AudioCppRetriesGpuFailuresAndTruncatedResponsesButNotFileErrors()
+    {
+        var truncated = new HttpIOException(HttpRequestError.ResponseEnded, "Premature end of audio");
+        Assert.True(AudioCppSpeechServer.ShouldRetry(truncated, 0, false, default));
+        Assert.True(AudioCppSpeechServer.ShouldRetry(new HttpRequestException("Read failed", truncated), 0, false, default));
+        Assert.True(AudioCppSpeechServer.ShouldRetry(new GpuFailureException("CUDA error"), 0, false, default));
+        Assert.False(AudioCppSpeechServer.ShouldRetry(new FileNotFoundException(), 0, false, default));
+    }
 
     private sealed class Synthesizer : ISpeechSynthesizer
     {
