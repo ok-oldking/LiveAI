@@ -5,12 +5,12 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Voice;
 
-public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer }
+public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro }
 
 public sealed record SpeechModelFile(string Name, long Size, string Sha256);
 
 /// <summary>
-/// A sherpa-onnx speech recognition model LiveAI can download. Files are checked against
+/// A sherpa-onnx speech model LiveAI can download. Files are checked against
 /// their SHA-256, so a mirror can only ever deliver the same files as the original.
 /// </summary>
 public sealed record SpeechModel(
@@ -20,7 +20,8 @@ public sealed record SpeechModel(
     SpeechModelKind Kind,
     string HuggingFaceRepo,
     string? ModelScopeRepo,
-    IReadOnlyList<SpeechModelFile> Files)
+    IReadOnlyList<SpeechModelFile> Files,
+    string ModelScopePathPrefix = "")
 {
     public long Size => Files.Sum(f => f.Size);
     public string SizeLabel => $"{Size / 1024d / 1024:F0} MiB";
@@ -58,7 +59,7 @@ public sealed record SpeechModelSource(string Key, string Label)
     {
         HuggingFace => $"https://huggingface.co/{model.HuggingFaceRepo}/resolve/main/{file}",
         HuggingFaceMirror => $"https://hf-mirror.com/{model.HuggingFaceRepo}/resolve/main/{file}",
-        ModelScope when model.ModelScopeRepo is { } repo => $"https://modelscope.cn/models/{repo}/resolve/master/{file}",
+        ModelScope when model.ModelScopeRepo is { } repo => $"https://modelscope.cn/models/{repo}/resolve/master/{model.ModelScopePathPrefix}{file}",
         _ => null,
     };
 }
@@ -128,7 +129,9 @@ public static class SpeechModels
         : key.StartsWith("en_", StringComparison.Ordinal) ? ParakeetLarge
         : XAsr;
 
-    public static string Directory(SpeechModel model) => Path.Combine(Root, model.Key);
+    public static string Directory(SpeechModel model) => model.Kind == SpeechModelKind.Kokoro
+        ? Path.Combine(AppPaths.ConfigDirectory, "models", "tts", model.Key)
+        : Path.Combine(Root, model.Key);
 
     /// <summary>Every file is present at its expected size (hashes are checked when downloading).</summary>
     public static bool IsInstalled(SpeechModel model) =>
@@ -169,18 +172,19 @@ public static class SpeechModelInstaller
         IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel)
     {
         var target = SpeechModels.Directory(model);
-        var staging = Path.Combine(SpeechModels.Root, $".{model.Key}.download");
+        var staging = Path.Combine(Path.GetDirectoryName(target)!, $".{model.Key}.download");
         System.IO.Directory.CreateDirectory(staging);
         var started = Stopwatch.StartNew();
         long done = 0;
         foreach (var file in model.Files)
         {
             var path = Path.Combine(staging, file.Name);
-            if (!(File.Exists(path) && new FileInfo(path).Length == file.Size && await HashAsync(path, cancel) == file.Sha256)
-                && !await CopyFromPythonAppAsync(model, file, path, cancel))
+            var cached = File.Exists(path) && new FileInfo(path).Length == file.Size && await HashAsync(path, cancel) == file.Sha256;
+            if (cached || (model.Kind != SpeechModelKind.Kokoro && await CopyFromPythonAppAsync(model, file, path, cancel)))
+                progress?.Report(new SpeechDownloadProgress(done + file.Size, model.Size, preferredSource));
+            else
                 await DownloadFileAsync(model, file, path, preferredSource, done, progress, cancel);
             done += file.Size;
-            progress?.Report(new SpeechDownloadProgress(done, model.Size, preferredSource));
         }
 
         await File.WriteAllTextAsync(Path.Combine(staging, "manifest.json"), JsonSerializer.Serialize(new
@@ -203,6 +207,7 @@ public static class SpeechModelInstaller
             try
             {
                 Log.Info($"Downloading {file.Name} of {model.Key} from {source}");
+                progress?.Report(new SpeechDownloadProgress(before, model.Size, source));
                 await DownloadAsync(url, path, file.Size, size => progress?.Report(new SpeechDownloadProgress(before + size, model.Size, source)), cancel);
                 if (await HashAsync(path, cancel) == file.Sha256) return;
                 File.Delete(path);

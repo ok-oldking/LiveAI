@@ -33,6 +33,20 @@ Saved SenseVoice Small selections now use X-ASR. Saved Zipformer CTC selections 
 Paraformer. Download the replacement model if it has no check mark. NeMo Conformer
 remains available while selected.
 
+In **Settings → Reading aloud**, new profiles use **Windows native** when Windows
+provides a speech voice. Pick an installed voice by language and click **Test the voice**.
+If Windows speech is unavailable, LiveAI uses the chat site's reader or leaves automatic
+reading off for Codex and Claude Code. Existing reader selections are preserved.
+
+For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8** and
+click **Download** once (168 MiB). It runs offline on the CPU. Try speaker IDs 0–102
+with the bilingual preview. **audio.cpp** remains available for voice cloning.
+
+**Recording** and **Reading aloud** share one **Download from** preference for sherpa-onnx.
+Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope
+for Simplified Chinese and Hugging Face otherwise. If a source lacks a file or fails
+verification, LiveAI tries the other sources and checks each file's SHA-256 before installation.
+
 On first start the settings window opens on **Chat and browser**: show the browser, sign in to
 ChatGPT or Gemini once, and you are set. Settings from the Python app
 (`%APPDATA%\Live GPT\config.json`) and its browser profile, with your ChatGPT and Gemini
@@ -122,7 +136,7 @@ stop a reply Codex Desktop is writing. In that case LiveAI stops following the o
 and adds the new message to Desktop's queue. LiveAI declines any approval request in replies it writes,
 so review approvals in Codex Desktop.
 
-**Read aloud.** With audio.cpp selected, LiveAI skips tables and code blocks and reads the surrounding text.
+**Read aloud.** With a local voice selected, LiveAI skips tables and code blocks and reads the surrounding text.
 For streamed replies, LiveAI waits for a paragraph or message to finish so it can recognize
 tables and formatting. For Desktop replies, speech can begin when Desktop saves the first message.
 Streaming voice models can start playing before the first sentence finishes synthesizing.
@@ -259,7 +273,7 @@ src/
   LiveAI.Core               net10.0, no OS-specific code
     Chat/                   IChatBackend, browser providers, Codex and Claude Code backends
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
-    Voice/                  audio.cpp server, streaming LocalVoice, sentence splitting, TTS text cleanup
+    Voice/                  sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog
     Pets/                   Codex-format pets (pet.json + 1536-px sprite sheet)
@@ -288,6 +302,7 @@ events; the view models post them to the UI thread. Hotkeys are polled on their 
 | `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; add-screenshot fires on a lone tap |
 | `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
 | `IAudioOutput` | WASAPI through NAudio |
+| `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | Local microphone input for sherpa-onnx |
 | `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Chrome/Edge discovery, Run key |
 

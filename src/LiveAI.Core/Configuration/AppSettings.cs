@@ -55,8 +55,13 @@ public sealed class AppSettings
 
     /// <summary>"sherpa" (recognized on this PC by the shipped sherpa-onnx models) or "web" (the chat site's dictation).</summary>
     public string RecordingBackend { get; set; } = "sherpa";
-    /// <summary>"web" (the chat site's Read aloud) or "audiocpp".</summary>
-    public string PlayingBackend { get; set; } = "web";
+    /// <summary>Use the installed Windows voices by default, falling back to the site's Read aloud.</summary>
+    public string PlayingBackend { get; set; } = "windows";
+    public string WindowsVoiceId { get; set; } = "";
+    public int KokoroSpeaker { get; set; }
+
+    public string EffectivePlayingBackend(bool hasWindowsVoices) =>
+        PlayingBackend == "windows" && !hasWindowsVoices ? "web" : PlayingBackend;
 
     /// <summary>A key of <see cref="Voice.SpeechModels.All"/>; downloaded in Settings.</summary>
     public string SttModel { get; set; } = Voice.SpeechModels.XAsr;
@@ -95,7 +100,9 @@ public sealed class AppSettings
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
         if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
         SttInputDevice ??= "";
-        if (PlayingBackend is not ("web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
+        if (PlayingBackend is not ("windows" or "sherpa" or "web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
+        WindowsVoiceId ??= "";
+        if (KokoroSpeaker is < 0 or >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.
         if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
         if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.CodexAppServerBackend.Id or Chat.ClaudeCodeBackend.Id)) DefaultProvider = d.DefaultProvider;

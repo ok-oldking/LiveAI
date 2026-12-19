@@ -378,6 +378,14 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
+                <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
+                             Content="{l:Tr 'Windows native'}" />
+                <RadioButton GroupName="voice" IsChecked="{Binding UseSherpaVoice}">
+                  <StackPanel>
+                    <TextBlock Text="sherpa-onnx · Kokoro INT8" />
+                    <TextBlock Classes="caption" Text="{Binding KokoroDescription}" />
+                  </StackPanel>
+                </RadioButton>
                 <RadioButton GroupName="voice" IsChecked="{Binding UseWebVoice}">
                   <StackPanel>
                     <TextBlock IsVisible="{Binding IsLocalProvider}" Text="{l:Tr 'No automatic reading'}" />
@@ -385,14 +393,41 @@
                     <TextBlock Classes="caption" IsVisible="{Binding !IsLocalProvider}" Text="{l:Tr 'Nothing to install. Starts once the reply is complete.'}" />
                   </StackPanel>
                 </RadioButton>
-                <RadioButton GroupName="voice" IsChecked="{Binding UseLocalVoice}">
+                <RadioButton GroupName="voice" IsChecked="{Binding UseAudioCpp}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'A local voice with audio.cpp'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
                   </StackPanel>
                 </RadioButton>
-                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="28,6,0,0"
-                      IsVisible="{Binding UseLocalVoice}">
+              </StackPanel>
+            </Border>
+            <Border Classes="card" IsVisible="{Binding !UseWebVoice}">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="140,*" IsVisible="{Binding UseWindowsVoice}">
+                  <TextBlock Classes="label" Text="{l:Tr 'Windows voice'}" />
+                  <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Windows voice'}" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding WindowsVoices}" SelectedItem="{Binding WindowsVoice}" />
+                </Grid>
+                <StackPanel Spacing="6" IsVisible="{Binding UseSherpaVoice}">
+                  <Grid ColumnDefinitions="140,*">
+                    <TextBlock Classes="label" Text="{l:Tr 'Download from'}" />
+                    <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                              ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
+                  </Grid>
+                  <Grid ColumnDefinitions="140,*" IsVisible="{Binding KokoroInstalled}">
+                    <TextBlock Classes="label" Text="{l:Tr 'Speaker ID'}" />
+                    <NumericUpDown Grid.Column="1" AutomationProperties.Name="{l:Tr 'Speaker ID'}" Minimum="0" Maximum="{Binding LastSpeaker}"
+                                   FormatString="0" Value="{Binding KokoroSpeaker}" Width="140" HorizontalAlignment="Left" />
+                  </Grid>
+                  <StackPanel IsVisible="{Binding !KokoroInstalled}" Spacing="6">
+                    <Button Classes="accent" Command="{Binding DownloadKokoroCommand}" IsVisible="{Binding !IsDownloadingKokoro}"
+                            Content="{l:Tr 'Download'}" />
+                    <Button Command="{Binding CancelKokoroDownloadCommand}" IsVisible="{Binding IsDownloadingKokoro}" Content="{l:Tr 'Cancel'}" />
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding KokoroDownloadPercent}" IsVisible="{Binding IsDownloadingKokoro}" />
+                  </StackPanel>
+                </StackPanel>
+                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                      IsVisible="{Binding UseAudioCpp}">
                   <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'audio.cpp folder'}" />
                   <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
                     <TextBox Text="{Binding AudioCppFolder}" />
@@ -421,16 +456,16 @@
                   <TextBlock Grid.Row="5" Classes="label" Text="{l:Tr 'Seed'}" />
                   <NumericUpDown AutomationProperties.Name="{l:Tr 'Seed'}" Grid.Row="5" Grid.Column="1" Margin="0,4" Width="180" HorizontalAlignment="Left"
                                  Minimum="-1" Maximum="2147483647" FormatString="0" Value="{Binding Seed}" />
-                  <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                    <Button Command="{Binding TestVoiceCommand}">
-                      <StackPanel Orientation="Horizontal" Spacing="8">
-                        <PathIcon Data="{StaticResource IconSpeaker}" Width="14" Height="14" />
-                        <TextBlock Text="{l:Tr 'Test the voice'}" />
-                      </StackPanel>
-                    </Button>
-                    <TextBlock Text="{Binding VoiceStatus}" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360"
-                               Foreground="{StaticResource MutedTextBrush}" />
-                  </StackPanel>
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                  <Button Command="{Binding TestVoiceCommand}" IsEnabled="{Binding VoiceStatusOk}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <PathIcon Data="{StaticResource IconSpeaker}" Width="14" Height="14" />
+                      <TextBlock Text="{l:Tr 'Test the voice'}" />
+                    </StackPanel>
+                  </Button>
+                  <TextBlock Grid.Column="1" Text="{Binding VoiceStatus}" VerticalAlignment="Center" TextWrapping="Wrap"
+                             Foreground="{StaticResource MutedTextBrush}" />
                 </Grid>
               </StackPanel>
             </Border>

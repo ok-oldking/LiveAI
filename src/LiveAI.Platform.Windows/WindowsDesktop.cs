@@ -12,7 +12,8 @@ public sealed class WindowsDesktop : IDesktopIntegration
     private nint _rememberedWindow;
 
     public static PlatformServices CreateServices() => new(
-        new WindowsHotkeyService(), new WindowsScreenCapture(), new WindowsAudioOutput(), new WindowsDesktop(), new WindowsMicrophone());
+        new WindowsHotkeyService(), new WindowsScreenCapture(), new WindowsAudioOutput(), new WindowsDesktop(), new WindowsMicrophone(),
+        WindowsVoice.Installed());
 
     public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)
     {

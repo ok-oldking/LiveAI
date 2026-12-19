@@ -509,7 +509,9 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
     private async IAsyncEnumerable<float[]> SynthesizeOnceAsync(string text, [EnumeratorCancellation] CancellationToken ct)
     {
         await EnsureStartedAsync(ct);
-        var streaming = _model!.Streaming;
+        var model = _model;
+        ct.ThrowIfCancellationRequested();
+        var streaming = model!.Streaming;
         HttpResponseMessage response;
         try
         {
@@ -591,12 +593,18 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
 
     public void Dispose()
     {
-        Stop();
-        _http.Dispose();
+        // Switching readers cancels warmup. Let it leave the startup section before stopping the process.
+        _gate.Wait();
+        try
+        {
+            Stop();
+            _http.Dispose();
+        }
+        finally { _gate.Release(); }
     }
 }
 
-internal static class Wav
+public static class Wav
 {
     public static (float[] Samples, int SampleRate) Decode(byte[] data)
     {
@@ -621,7 +629,7 @@ internal static class Wav
             }
             else if (id == "data")
             {
-                if (bits != 16) throw new InvalidDataException($"audio.cpp returned unsupported {bits}-bit audio");
+                if (bits != 16) throw new InvalidDataException($"Unsupported {bits}-bit WAV audio");
                 // Streamed WAVs can carry a placeholder size; read what is there.
                 var available = (int)Math.Min(size <= 0 ? int.MaxValue : size, reader.BaseStream.Length - reader.BaseStream.Position);
                 var raw = reader.ReadBytes(available);

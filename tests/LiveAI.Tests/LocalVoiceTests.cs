@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Configuration;
 using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
 
@@ -9,6 +10,42 @@ namespace LiveAI.Tests;
 public class LocalVoiceTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    [Fact]
+    public void DefaultReaderUsesWindowsWhenAvailableAndFallsBackWithoutOverwritingThePreference()
+    {
+        var settings = new AppSettings();
+        Assert.Equal("windows", settings.EffectivePlayingBackend(true));
+        Assert.Equal("web", settings.EffectivePlayingBackend(false));
+        Assert.Equal("windows", settings.PlayingBackend);
+        settings.PlayingBackend = "unknown";
+        settings.Normalize();
+        Assert.Equal("windows", settings.PlayingBackend);
+    }
+
+    [Theory]
+    [InlineData("web")]
+    [InlineData("audiocpp")]
+    [InlineData("sherpa")]
+    public void ExplicitReaderChoiceSurvivesWindowsVoiceDetection(string backend)
+    {
+        var settings = new AppSettings { PlayingBackend = backend, KokoroSpeaker = KokoroSpeech.SpeakerCount };
+        settings.Normalize();
+        Assert.Equal(backend, settings.EffectivePlayingBackend(true));
+        Assert.Equal(backend, settings.EffectivePlayingBackend(false));
+        Assert.Equal(0, settings.KokoroSpeaker);
+    }
+
+    [Fact]
+    public void KokoroIsSeparateFromDictationModels()
+    {
+        var model = KokoroSpeech.Model;
+        Assert.DoesNotContain(model, SpeechModels.Choices(model.Key));
+        Assert.EndsWith(Path.Combine("models", "tts", model.Key), SpeechModels.Directory(model));
+        Assert.Equal("168 MiB", model.SizeLabel);
+        Assert.Contains(model.Files, file => file.Name == "voices.bin");
+        Assert.All(model.Files, file => Assert.Matches("^[0-9a-f]{64}$", file.Sha256));
+    }
 
     [Fact]
     public void AudioCppRetriesAStreamResetOnlyOnceBeforeTheFirstChunk()
@@ -62,6 +99,32 @@ public class LocalVoiceTests
         public Task DrainAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public void Abort() => Aborted.TrySetResult();
         public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task ChangingReaderDropsQueuedSpeechAndReusesPlaybackEvents()
+    {
+        var original = new Synthesizer();
+        var replacement = new Synthesizer();
+        var output = new Output();
+        using var voice = new LocalVoice(original, output);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, _) => { if (ok) done.TrySetResult(true); };
+        voice.Update("First. Second.", final: true);
+        await output.FirstChunk.Task.WaitAsync(Timeout);
+        voice.SetSynthesizer(original);
+        Assert.True(voice.IsPlaying);
+        voice.SetSynthesizer(replacement);
+        await output.Aborted.Task.WaitAsync(Timeout);
+        Assert.False(voice.IsPlaying);
+        replacement.Continue.SetResult();
+        voice.Announce("New voice.");
+        await done.Task.WaitAsync(Timeout);
+        voice.SetSynthesizer(null);
+        voice.Update("Web only.", final: true);
+        Assert.False(voice.IsPlaying);
+        Assert.Equal(["First."], original.Sentences);
+        Assert.Equal(["New voice."], replacement.Sentences);
     }
 
     [Fact]

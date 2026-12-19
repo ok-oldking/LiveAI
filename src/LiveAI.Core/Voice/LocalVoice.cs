@@ -4,7 +4,7 @@ using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Voice;
 
-internal interface ISpeechSynthesizer
+public interface ISpeechSynthesizer
 {
     int SampleRate { get; }
     string Device { get; }
@@ -13,25 +13,30 @@ internal interface ISpeechSynthesizer
     IAsyncEnumerable<float[]> SynthesizeAsync(string text, CancellationToken ct);
 }
 
+public interface ISystemVoice : ISpeechSynthesizer
+{
+    string Id { get; }
+    string Language { get; }
+}
+
 /// <summary>
 /// Reads a reply aloud while it is still being written: finished sentences are queued as they
 /// appear and audio chunks go straight to the same buffered playback stream.
 /// </summary>
 public sealed class LocalVoice : IDisposable
 {
-    private readonly ISpeechSynthesizer _server;
+    private ISpeechSynthesizer? _server;
     private readonly IAudioOutput _output;
     private readonly object _gate = new();
 
     private Session? _session;
+    private CancellationTokenSource? _preload;
 
     public event Action<string>? Started;                 // status message
     public event Action<string, double>? Progress;         // full text, fraction
     public event Action<bool, string>? Completed;         // success, message
 
-    public LocalVoice(AudioCppSpeechServer server, IAudioOutput output) : this((ISpeechSynthesizer)server, output) { }
-
-    internal LocalVoice(ISpeechSynthesizer server, IAudioOutput output)
+    public LocalVoice(ISpeechSynthesizer? server, IAudioOutput output)
     {
         _server = server;
         _output = output;
@@ -39,18 +44,46 @@ public sealed class LocalVoice : IDisposable
 
     public bool IsPlaying { get { lock (_gate) return _session is { Finished: false }; } }
 
+    public void SetSynthesizer(ISpeechSynthesizer? server)
+    {
+        bool stopped;
+        lock (_gate)
+        {
+            if (_server == server) return;
+            stopped = _session is { Finished: false };
+            _session?.Stop();
+            _session = null;
+            _preload?.Cancel();
+            _preload?.Dispose();
+            _preload = null;
+            _server = server;
+        }
+        if (stopped) Completed?.Invoke(false, "Stopped");
+    }
+
     /// <summary>Warm the model in the background so the first reply speaks sooner.</summary>
-    public void Preload() => Task.Run(async () =>
+    public void Preload()
+    {
+        lock (_gate)
+        {
+            if (_server is not { } server) return;
+            var ct = (_preload ??= new()).Token;
+            _ = Task.Run(() => PreloadAsync(server, ct), ct);
+        }
+    }
+
+    private static async Task PreloadAsync(ISpeechSynthesizer server, CancellationToken ct)
     {
         try
         {
-            if (_server.Status().Ok) await _server.EnsureStartedAsync(CancellationToken.None);
+            if (server.Status().Ok) await server.EnsureStartedAsync(ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception error) when (error is InvalidOperationException or TimeoutException or IOException or HttpRequestException)
         {
-            Log.Warning($"audio.cpp background preload skipped: {error.Message}");
+            Log.Warning($"Voice preload skipped: {error.Message}");
         }
-    });
+    }
 
     /// <summary>Forget the previous reply; the next update starts a new one.</summary>
     public void Reset()
@@ -70,10 +103,11 @@ public sealed class LocalVoice : IDisposable
     {
         lock (_gate)
         {
+            if (_server is null) return;
             if (_session is { Finished: false } session) session.Enqueue(message);
             else
             {
-                _session = new Session(this, message);
+                _session = new Session(this, _server, message);
                 _session.Enqueue(message);
                 _session.Close();
             }
@@ -86,16 +120,18 @@ public sealed class LocalVoice : IDisposable
         text = text.Trim();
         lock (_gate)
         {
-            _session ??= new Session(this, text);
+            if (_server is null) return;
+            _session ??= new Session(this, _server, text);
             _session.Update(text, final);
         }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose() => SetSynthesizer(null);
 
     private sealed class Session
     {
         private readonly LocalVoice _owner;
+        private readonly ISpeechSynthesizer _server;
         private readonly Channel<string> _sentences = Channel.CreateUnbounded<string>();
         private readonly CancellationTokenSource _cancel = new();
         private readonly Dictionary<string, int> _seen = new();
@@ -107,9 +143,10 @@ public sealed class LocalVoice : IDisposable
 
         public bool Finished { get; private set; }
 
-        public Session(LocalVoice owner, string text)
+        public Session(LocalVoice owner, ISpeechSynthesizer server, string text)
         {
             _owner = owner;
+            _server = server;
             _fullText = text;
             _ = Task.Run(RunAsync);
         }
@@ -184,14 +221,14 @@ public sealed class LocalVoice : IDisposable
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
-                    await foreach (var chunk in _owner._server.SynthesizeAsync(sentence, ct))
+                    await foreach (var chunk in _server.SynthesizeAsync(sentence, ct))
                     {
                         ct.ThrowIfCancellationRequested();
                         if (chunk.Length == 0) continue;
                         if (stream is null)
                         {
-                            stream = _owner._output.Open(_owner._server.SampleRate);
-                            _owner.Started?.Invoke($"Playing with audio.cpp on {_owner._server.Device}…");
+                            stream = _owner._output.Open(_server.SampleRate);
+                            _owner.Started?.Invoke($"Playing with {_server.Device}…");
                             var playing = stream;
                             progressLoop = Task.Run(async () =>
                             {

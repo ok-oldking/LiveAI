@@ -54,6 +54,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(AppHost host)
     {
         _host = host;
+        WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) => { _applyTimer.Stop(); _host.ApplySettings(); RefreshVoiceStatus(); };
         Load();
@@ -81,8 +82,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<AudioCppModel> VoiceModels { get; } = [];
     public ObservableCollection<Choice> Gpus { get; } = [];
     public ObservableCollection<Choice> SpeechModelChoices { get; } = [];
-    public IReadOnlyList<Choice> SpeechSources { get; } =
-        SpeechModelSource.All.Select(s => new Choice(s.Key, T(s.Label))).ToList();
+    [ObservableProperty] private IReadOnlyList<Choice> _speechSources = [];
     public ObservableCollection<Choice> Microphones { get; } = [];
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
@@ -118,8 +118,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _speechModelStatus = "";
     [ObservableProperty] private bool _speechModelStatusError;
 
-    [ObservableProperty] private bool _useWebVoice;
-    [ObservableProperty] private bool _useLocalVoice;
+    public bool HasWindowsVoices => _host.Platform.SystemVoices.Count > 0;
+    public bool UseWindowsVoice { get => _host.PlayingBackend == "windows"; set { if (value) SelectReader("windows"); } }
+    public bool UseSherpaVoice { get => _host.PlayingBackend == "sherpa"; set { if (value) SelectReader("sherpa"); } }
+    public bool UseAudioCpp { get => _host.PlayingBackend == "audiocpp"; set { if (value) SelectReader("audiocpp"); } }
+    public bool UseWebVoice { get => _host.PlayingBackend == "web"; set { if (value) SelectReader("web"); } }
+    public IReadOnlyList<Choice> WindowsVoices { get; }
+    [ObservableProperty] private Choice? _windowsVoice;
+    public string KokoroDescription => T("Chinese and English on CPU · {0} download", KokoroSpeech.Model.SizeLabel);
+    public int LastSpeaker => KokoroSpeech.SpeakerCount - 1;
+    [ObservableProperty] private decimal _kokoroSpeaker;
+    [ObservableProperty] private bool _kokoroInstalled;
+    [ObservableProperty] private bool _isDownloadingKokoro;
+    [ObservableProperty] private double _kokoroDownloadPercent;
+    private bool _testingVoice;
     [ObservableProperty] private string _audioCppFolder = "";
     [ObservableProperty] private AudioCppModel? _voiceModel;
     [ObservableProperty] private Choice? _gpu;
@@ -156,7 +168,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         UseLocalRecording = IsLocalProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         LoadSpeechModels();
-        SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource) ?? SpeechSources[0];
+        LoadSpeechSource();
         _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
         Microphones.Clear();
         Microphones.Add(new Choice("", T("Windows default")));
@@ -164,8 +176,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (S.SttInputDevice.Length > 0 && Microphones.All(m => m.Value != S.SttInputDevice))
             Microphones.Add(new Choice(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
         Microphone = Microphones.FirstOrDefault(m => m.Value == S.SttInputDevice) ?? Microphones[0];
-        UseLocalVoice = S.PlayingBackend == "audiocpp";
-        UseWebVoice = !UseLocalVoice;
+        WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
+        KokoroSpeaker = S.KokoroSpeaker;
+        _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
+        _host.Voice.Completed += OnVoiceCompleted;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
         Gpus.Clear();
@@ -230,6 +244,19 @@ public sealed partial class SettingsViewModel : ObservableObject
         else RefreshSpeechModel();
     });
 
+    private void LoadSpeechSource()
+    {
+        SpeechSources = SpeechModelSource.All.Select(s => new Choice(s.Key, T(s.Label))).ToList();
+        SpeechSource = SpeechSources.First(c => c.Value == _host.SpeechDownloadSource);
+    }
+
+    private static string DownloadStatus(string model, SpeechDownloadProgress progress)
+    {
+        var source = SpeechModelSource.All.First(s => s.Key == progress.Source);
+        return T("Downloading {0} from {1}: {2:F0} of {3:F0} MiB", model, T(source.Label),
+            progress.Downloaded / 1048576d, progress.Total / 1048576d);
+    }
+
     private void RefreshSpeechModel()
     {
         if (SpeechModel is not { } choice) return;
@@ -240,11 +267,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         SpeechModelStatusError = false;
         if (download.IsRunning && download.Progress is { } progress)
         {
-            var name = SpeechModels.Get(download.ModelKey!).Label;
-            var source = SpeechModelSource.All.FirstOrDefault(s => s.Key == progress.Source)?.Label ?? progress.Source;
             SpeechDownloadPercent = progress.Fraction * 100;
-            SpeechModelStatus = T("Downloading {0} from {1}: {2:F0} of {3:F0} MiB", name, T(source),
-                progress.Downloaded / 1048576d, progress.Total / 1048576d);
+            SpeechModelStatus = DownloadStatus(SpeechModels.Get(download.ModelKey!).Label, progress);
         }
         else if (download.ModelKey == model.Key && download.Error.Length > 0)
         {
@@ -264,7 +288,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (SpeechModel is not { } choice) return;
         var model = SpeechModels.Get(choice.Value);
         _host.Dictation.Unload(model.Key);
-        _host.SpeechDownload.Start(model, SpeechSource?.Value ?? _host.SpeechDownloadSource, () =>
+        _host.SpeechDownload.Start(model, _host.SpeechDownloadSource, () =>
         {
             if (S.SttModel == model.Key) _host.PreloadSpeech();
         });
@@ -295,11 +319,35 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Detach()
     {
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
+        _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
+        _host.Voice.Completed -= OnVoiceCompleted;
         _host.Store.Changed -= SyncPromptSelection;
     }
 
     private void RefreshVoiceStatus()
     {
+        if (UseWebVoice) return;
+        if (UseWindowsVoice)
+        {
+            VoiceStatusOk = HasWindowsVoices;
+            VoiceStatus = T("Add more voices in Windows Settings → Time & language → Speech.");
+            return;
+        }
+        if (UseSherpaVoice)
+        {
+            var download = _host.KokoroDownload;
+            IsDownloadingKokoro = download.IsRunning;
+            KokoroInstalled = SpeechModels.IsInstalled(KokoroSpeech.Model);
+            VoiceStatusOk = KokoroInstalled && !IsDownloadingKokoro;
+            if (IsDownloadingKokoro && download.Progress is { } progress)
+            {
+                KokoroDownloadPercent = progress.Fraction * 100;
+                VoiceStatus = DownloadStatus(KokoroSpeech.Model.Label, progress);
+            }
+            else VoiceStatus = KokoroInstalled ? T("Ready · {0} backend", "CPU")
+                : download.Error.Length > 0 ? T(download.Error) : T("Download Kokoro once to read replies offline.");
+            return;
+        }
         var server = AudioCppInstallation.FindServer(AudioCppFolder);
         if (server is null)
         {
@@ -311,6 +359,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var missing = AudioCppInstallation.MissingCudaRuntime(Path.GetDirectoryName(server)!);
         if (missing is not null) { VoiceStatusOk = false; VoiceStatus = T("The CUDA runtime {0} is missing.", missing); return; }
         if (VoiceModels.Count == 0) { VoiceStatusOk = false; VoiceStatus = T("No voice models (.gguf) were found in this folder."); return; }
+        if (!_host.UsesLocalVoice) { VoiceStatusOk = false; VoiceStatus = T("Set up audio.cpp and a voice model first."); return; }
         VoiceStatusOk = true;
         VoiceStatus = T("Ready · {0} backend", AudioCppInstallation.Backend(Path.GetDirectoryName(server)!));
     }
@@ -328,6 +377,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading || value is null) return;
         Save(s => s.Language = value.Value);
         Instance.SetLanguage(value.Value);
+        LoadSpeechSource();
+        OnPropertyChanged(nameof(KokoroDescription));
         LoadPrompts();
     }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
@@ -367,7 +418,31 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
     }
     partial void OnMicrophoneChanged(Choice? value) { if (value is not null) Save(s => s.SttInputDevice = value.Value); }
-    partial void OnUseLocalVoiceChanged(bool value) => Save(s => s.PlayingBackend = value ? "audiocpp" : "web");
+    private void SelectReader(string backend)
+    {
+        if (_loading || backend == _host.PlayingBackend) return;
+        _testingVoice = false;
+        Save(s => s.PlayingBackend = backend);
+        _host.ApplyVoiceSettings();
+        OnPropertyChanged(nameof(UseWindowsVoice));
+        OnPropertyChanged(nameof(UseSherpaVoice));
+        OnPropertyChanged(nameof(UseAudioCpp));
+        OnPropertyChanged(nameof(UseWebVoice));
+        RefreshVoiceStatus();
+    }
+
+    partial void OnWindowsVoiceChanged(Choice? value) { if (value is not null) Save(s => s.WindowsVoiceId = value.Value); }
+    partial void OnKokoroSpeakerChanged(decimal value) => Save(s => s.KokoroSpeaker = (int)value);
+    private void OnKokoroDownloadChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        if (UseSherpaVoice) RefreshVoiceStatus();
+    });
+
+    [RelayCommand]
+    private void DownloadKokoro() => _host.KokoroDownload.Start(KokoroSpeech.Model, _host.SpeechDownloadSource);
+
+    [RelayCommand]
+    private void CancelKokoroDownload() => _host.KokoroDownload.Cancel();
     partial void OnAudioCppFolderChanged(string value)
     {
         Save(s => s.AudiocppInstallation = value);
@@ -444,10 +519,27 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void TestVoice()
     {
+        _applyTimer.Stop();
         _host.ApplySettings();
-        if (!_host.LocalVoiceReady) { VoiceStatusOk = false; VoiceStatus = T("Set up audio.cpp and a voice model first."); return; }
-        VoiceStatus = T("Loading the voice model… the first time can take a minute.");
+        if (!_host.UsesLocalVoice) { RefreshVoiceStatus(); return; }
+        VoiceStatus = UseAudioCpp ? T("Loading the voice model… the first time can take a minute.") : "";
         _host.Voice.Reset();
-        _host.Voice.Announce(T("Hello! This is how LiveAI will read replies to you."));
+        _testingVoice = true;
+        const string sample = "Hello! This is how LiveAI will read replies to you.";
+        var preview = UseWindowsVoice ? _host.WindowsVoice?.Language.Split('-')[0] switch
+        {
+            "en" => sample,
+            "zh" => "你好！LiveAI 会用这个声音为你朗读回复。",
+            _ => T(sample),
+        } : UseSherpaVoice ? "你好！现在可以用中文和 English 朗读回复。" : T(sample);
+        _host.Voice.Announce(preview);
     }
+
+    private void OnVoiceCompleted(bool success, string message) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_testingVoice) return;
+        _testingVoice = false;
+        if (success) RefreshVoiceStatus();
+        else VoiceStatus = T(message);
+    });
 }

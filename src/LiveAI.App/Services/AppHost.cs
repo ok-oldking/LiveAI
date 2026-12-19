@@ -20,9 +20,8 @@ public sealed class AppHost : IAsyncDisposable
         Localizer.Instance.SetLanguage(Settings.Language);
         Chat = CreateBackend(Settings.DefaultProvider);
         RefreshChatSettings();
-        SpeechServer = new AudioCppSpeechServer { ServerStarted = platform.Desktop.EndWithApp };
-        SpeechServer.Configure(CreateAudioSettings());
-        Voice = new LocalVoice(SpeechServer, platform.Audio);
+        Voice = new LocalVoice(null, platform.Audio);
+        ApplyVoiceSettings();
         Dictation = new LocalDictation(platform.Microphone, _speechRecognizer);
     }
 
@@ -41,6 +40,7 @@ public sealed class AppHost : IAsyncDisposable
 
     /// <summary>The model download in progress, kept here so it continues when Settings closes.</summary>
     public SpeechModelDownload SpeechDownload { get; } = new();
+    public SpeechModelDownload KokoroDownload { get; } = new();
 
     /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
     public void PreloadSpeech()
@@ -92,14 +92,37 @@ public sealed class AppHost : IAsyncDisposable
         if (Chat is ILocalChatBackend app) app.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
     }
 
-    public AudioCppSpeechServer SpeechServer { get; }
     public LocalVoice Voice { get; }
 
-    /// <summary>Whether replies are read by audio.cpp rather than the site's Read aloud.</summary>
-    public bool UsesLocalVoice => Settings.PlayingBackend == "audiocpp" && LocalVoiceReady;
+    private ISpeechSynthesizer? _reader;
+    public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0);
+    public ISystemVoice? WindowsVoice => Platform.SystemVoices.FirstOrDefault(v => v.Id == Settings.WindowsVoiceId)
+        ?? Platform.SystemVoices.FirstOrDefault();
 
-    public bool LocalVoiceReady =>
-        AudioCppInstallation.FindServer(Settings.AudiocppInstallation) is not null && File.Exists(Settings.AudiocppModelPath);
+    public bool UsesLocalVoice => PlayingBackend switch
+    {
+        "windows" => true,
+        "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
+        "audiocpp" => AudioCppInstallation.FindServer(Settings.AudiocppInstallation) is not null && File.Exists(Settings.AudiocppModelPath),
+        _ => false,
+    };
+
+    public void ApplyVoiceSettings()
+    {
+        var previous = _reader;
+        _reader = PlayingBackend switch
+        {
+            "windows" => WindowsVoice,
+            "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),
+            "audiocpp" => previous as AudioCppSpeechServer ?? new AudioCppSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
+            _ => null,
+        };
+        if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
+        if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings());
+        Voice.SetSynthesizer(_reader);
+        // Releasing a GPU server or an in-flight native model can take a few seconds.
+        if (previous != _reader && previous is IDisposable retired) _ = Task.Run(retired.Dispose);
+    }
 
     private BrowserOptions CreateBrowserOptions()
     {
@@ -145,7 +168,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         Localizer.Instance.SetLanguage(Settings.Language);
         RefreshChatSettings();
-        SpeechServer.Configure(CreateAudioSettings());
+        ApplyVoiceSettings();
         Platform.Hotkeys.SetBindings(HotkeyBindings());
         if (UsesLocalVoice) Voice.Preload();
         PreloadSpeech();
@@ -164,8 +187,9 @@ public sealed class AppHost : IAsyncDisposable
         await _switch.WaitAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
+        KokoroDownload.Cancel();
+        (_reader as IDisposable)?.Dispose();
         _speechRecognizer.Dispose();
-        SpeechServer.Dispose();
         Store.SaveNow();
         try { await Chat.DisposeAsync(); }
         finally { _switch.Release(); }

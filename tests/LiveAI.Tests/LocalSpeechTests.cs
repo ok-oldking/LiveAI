@@ -28,6 +28,21 @@ public class LocalSpeechTests
     }
 
     [Fact]
+    public void KokoroUsesAllDictationSourcesWithTheCorrectRepositoryLayout()
+    {
+        const string name = "kokoro-int8-multi-lang-v1_1";
+        foreach (var file in KokoroSpeech.Model.Files)
+        {
+            Assert.Equal($"https://modelscope.cn/models/rymcu/sherpa-onnx-{name}/resolve/master/{name}/{file.Name}",
+                SpeechModelSource.Url(SpeechModelSource.ModelScope, KokoroSpeech.Model, file.Name));
+            Assert.Equal($"https://hf-mirror.com/csukuangfj/{name}/resolve/main/{file.Name}",
+                SpeechModelSource.Url(SpeechModelSource.HuggingFaceMirror, KokoroSpeech.Model, file.Name));
+            Assert.Equal($"https://huggingface.co/csukuangfj/{name}/resolve/main/{file.Name}",
+                SpeechModelSource.Url(SpeechModelSource.HuggingFace, KokoroSpeech.Model, file.Name));
+        }
+    }
+
+    [Fact]
     public void FallsBackToAnotherSourceWhenOneLacksTheModel()
     {
         var parakeet = SpeechModels.Get(SpeechModels.ParakeetLarge);
@@ -37,7 +52,8 @@ public class LocalSpeechTests
         Assert.Equal("https://hf-mirror.com/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/tokens.txt",
             SpeechModelSource.Url(SpeechModelSource.HuggingFaceMirror, parakeet, "tokens.txt"));
         var fastEnglish = SpeechModels.Get(SpeechModels.ParakeetSmall);
-        Assert.StartsWith("https://modelscope.cn/models/", SpeechModelSource.Url(SpeechModelSource.ModelScope, fastEnglish, "tokens.txt"));
+        Assert.Equal($"https://modelscope.cn/models/{fastEnglish.ModelScopeRepo}/resolve/master/tokens.txt",
+            SpeechModelSource.Url(SpeechModelSource.ModelScope, fastEnglish, "tokens.txt"));
     }
 
     [Fact]
